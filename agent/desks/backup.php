@@ -925,63 +925,15 @@ function backupPartnerLeftSay(array $settings): ?array
 }
 
 /**
- * 2.1.2: Kopia's own keys on their way off this server unencrypted (lib/kopiakeys.php), for his page: the look itself, `known` (the
- * keys of «I know, thanks»: "<pair id>|goes", "<pair id>|past") and `past` - the partners a transfer really brought them to and none
- * brings them to any more: only then «change the keys, let the old copies be deleted» is of use. Kept in declined.json
- * (`notice|kopia_keys_seen`, "<pair id>|<folder|env>|<share>|<folder in it>|<name>"), written only when it changed. Null: nothing of
- * the kind, or not known (Docker silent or off, Kopia's container gone) - then nothing is claimed to be over. $keys, $still
- * (share, folder -> does a folder Kopia used before still lie there with its keys?): the tests'.
+ * 2.1.2: Kopia's own keys on their way off this server unencrypted (lib/kopiakeys.php), for his page: the look itself and `known`, what
+ * «I know, thanks» was said to (`notice|kopia_keys_known`) - each way by itself, so a new one is said: "<pair id or target id>|goes|<path>",
+ * "…|goes|env:<name>", and once it is over "<pair id>|wait|<since>" and "<pair id>|past|<since>": stopped a second time, it is said again.
+ * Null: no Kopia here. $keys: the tests'.
  */
-function backupKopiaKeys(array $settings, ?array $keys = null, ?callable $still = null): ?array
+function backupKopiaKeys(array $settings, ?array $keys = null): ?array
 {
     $keys ??= kopiaKeysKept($settings);
-    if ($keys === null) {
-        return null;
-    }
-    $all = backupDeclined();
-    $list = fn (string $k): array => array_values(array_filter((array) ($all[$k]['value'] ?? []), 'is_string'));
-    $seen = $list('notice|kopia_keys_seen');
-    $known = $list('notice|kopia_keys_known');
-    $was = [$seen, $known];
-    $now = [];
-    foreach ($keys['partners'] as $p) {
-        $now[$p['id']] = true;
-        foreach ($p['got'] as $what) {
-            $of = "$p[id]|$what|" . ($what === 'env' ? backupSetting($settings, 'general', 'dumps_share', '') . '|' : "$keys[share]|$keys[rel]") . '|';
-            if (!array_filter($seen, fn ($x) => str_starts_with($x, $of))) {
-                $seen[] = $of . $p['name'];
-            }
-            $known = array_values(array_diff($known, ["$p[id]|past"]));         // they go there again: once that ends, it is said again
-        }
-    }
-    if ([$seen, $known] !== $was) {
-        $put = fn (string $k, array $v): array => $v ? [$k => ['value' => array_slice($v, -200), 'time' => $all[$k]['time'] ?? time()]] : [];
-        $all = $put('notice|kopia_keys_seen', $seen) + $put('notice|kopia_keys_known', $known) + array_diff_key($all, ['notice|kopia_keys_seen' => 1, 'notice|kopia_keys_known' => 1]);
-        try {
-            backupDeclineWrite($all);
-        } catch (Throwable $e) {
-            logLine('Mr. Backup: where Kopia\'s keys went could not be noted: ' . $e->getMessage());
-        }
-    }
-    $still ??= function (string $share, string $rel) use ($settings): bool {
-        $dir = "/mnt/user/$share/$rel";
-        return backupChildDataset($share, $rel) === null
-            && (backupPathAsleep("$dir/x", $settings, sleepingDisks()) || (bool) array_filter(@scandir($dir) ?: [], fn ($f) => (bool) preg_match('/\.(config|kopia-password)$/D', $f)));
-    };
-    $past = [];
-    foreach ($seen as $x) {
-        $m = explode('|', $x, 5);
-        if (count($m) !== 5 || isset($now[$m[0]]) || in_array("$m[0]|past", $known, true)) {
-            continue;
-        }
-        [$id, $what, $share, $rel, $name] = $m;
-        // Kopia moved its config folder: the one it used before may still lie there and go along
-        if ($what === 'folder' && [$share, $rel] !== [$keys['share'], $keys['rel']] && $still($share, $rel)) {
-            continue;
-        }
-        $past[$id] = ['id' => $id, 'name' => $name, 'shares' => array_values(array_unique([...($past[$id]['shares'] ?? []), $share]))];
-    }
-    return $keys + ['past' => array_values($past), 'known' => $known];
+    return $keys === null ? null : $keys + ['known' => array_values(array_filter((array) (backupDeclined()['notice|kopia_keys_known']['value'] ?? []), 'is_string'))];
 }
 
 /** Of the last look at the server (setup-plan.json) what the overview goes by: its shares, containers and VMs - read anew only once the file changed */
@@ -1394,7 +1346,7 @@ function backupDeclineKeepPlace(): void
 {
     $all = backupDeclined();
     $keep = array_intersect_key($all, ['general|partner_place' => 1, 'notice|place_cannot' => 1, 'notice|partner_left' => 1,
-        'notice|kopia_keys_seen' => 1, 'notice|kopia_keys_known' => 1]);
+        'notice|kopia_keys_known' => 1]);
     if ($keep && $keep !== $all) {
         backupDeclineWrite($keep);
     } elseif (!$keep) {

@@ -979,24 +979,30 @@ function notices() {
   });
   // 2.1.2: Kopia's own keys go to a partner, readable there - and, once they no longer do, what is left to do. Each once, until «I know, thanks»
   const kk = state.kopia_keys;
-  const keysSaid = (ids, end, text, go) => {
-    const keys = ids.map((id) => `${id}|${end}`);
-    const known = button(T(end === 'past' ? 'keys.done' : 'notice.place_known'), 'small plain', async () => {
+  const keysSaid = (keys, done, text, go) => {
+    const known = button(T(done), 'small plain', async () => {
       known.disabled = true;
-      const all = [...new Set([...((state.kopia_keys || kk).known || []), ...keys])];
-      const j = await Office.api.post(`${ID}.setup_decline`, { key: KEYS_KNOWN, value: all.slice(-200) });
+      const all = [...new Set([...((state.kopia_keys || kk).known || []), ...keys])].slice(-200);
+      const j = await Office.api.post(`${ID}.setup_decline`, { key: KEYS_KNOWN, value: all });
       if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); known.disabled = false; return; }
-      if (state.kopia_keys) state.kopia_keys = { ...state.kopia_keys, known: all, past: (state.kopia_keys.past || []).filter((x) => !all.includes(`${x.id}|past`)) };
+      if (state.kopia_keys) state.kopia_keys = { ...state.kopia_keys, known: all };
       render();
     });
     known.disabled = !canAct();
     callout(text, false, go, known);
   };
-  if (kk) {
-    const on = (kk.partners || []).filter((p) => !(kk.known || []).includes(`${p.id}|goes`));
-    const lines = on.length ? keysLines({ k: kk, folder: on.filter((p) => p.folder).map((p) => p.name), env: on.filter((p) => p.env).map((p) => p.name), usb: null }) : [];
-    if (lines.length) keysSaid(on.map((p) => p.id), 'goes', lines.join(' '), button(T('setup_open'), 'small', () => { setup.focus = `ct:${kk.container}`; Office.go(`#/${ID}/setup`); }));
-    (kk.past || []).forEach((p) => keysSaid([p.id], 'past', T('keys.past', { name: p.name, shares: p.shares.join(', ') }), null));
+  if (kk && Array.isArray(kk.folders)) {
+    const said = kk.known || [];
+    const fresh = (id, w) => keysKnown(id, w).some((x) => !said.includes(x));
+    const lines = keysLines(keysGo(null, fresh));
+    const ways = [...(kk.partners || []).flatMap((p) => (p.ways || []).map((w) => [p.id, w])),
+      ...(kk.usb ? kk.usb.ids.flatMap((id) => [...kk.usb.folders.map((f) => [id, { what: 'folder', path: f.path }]), ...(kk.usb.env ? [[id, { what: 'env' }]] : [])]) : [])];
+    if (lines.length) keysSaid(ways.flatMap(([id, w]) => keysKnown(id, w)), 'notice.place_known', lines.join(' '), kk.container ? button(T('setup_open'), 'small', () => { setup.focus = `ct:${kk.container}`; Office.go(`#/${ID}/setup`); }) : null);
+    // they go there no more: «let the old copies be deleted» only once one without them has arrived, before that «first a backup»
+    (kk.past || []).forEach((p) => {
+      const keys = p.ids.map((id) => `${id}|${p.ready ? 'past' : 'wait'}|${p.ended}`);
+      if (keys.some((x) => !said.includes(x))) keysSaid(keys, p.ready ? 'keys.done' : 'notice.place_known', T(p.ready ? 'keys.past' : 'keys.wait', { name: p.name, shares: p.shares.join(', ') }), null);
+    });
   }
   if (waitingCount() && state.settings_found) {
     const go = button(T('waiting.decide'), 'small', () => { setup.focus = 'waiting'; Office.go(`#/${ID}/setup`); });
@@ -2774,50 +2780,61 @@ function retentionSection() {
 /** 2.0.2 (F26): Kopia's own cache goes to a partner with its share - how much, and the way to keep it here */
 const kopiaCacheText = (c, name) => T('partner.kopia_cache', { path: c.path, size: fmt.size(c.bytes), share: String(c.path).split('/')[0], container: c.container, target: c.target, name });
 
+/** What «I know, thanks» is said to: each way of Kopia's keys by itself, at a partner (or a USB disk) - a new one speaks up again */
+const keysKnown = (id, w) => (w.what === 'env' ? ((state.kopia_keys || {}).env || []).map((n) => `${id}|goes|env:${n}`) : [`${id}|goes|${w.path}`]);
 /**
- * 2.1.2: Kopia's own keys on their way off this server unencrypted (the agent's `kopia_keys`, lib/kopiakeys.php): {who: the partners'
- * names, folder, env, usb}. As it is set (`plan` null: what the agent says), or as the draft of the setup has it: its partners, its
- * backup place, its datasets. Null: nothing of the kind - or an older agent, that doesn't say
+ * 2.1.2: Kopia's own keys on their way off this server unencrypted (the agent's `kopia_keys`, lib/kopiakeys.php): {k, folders: [{path, share,
+ * kind, names}], env: names, usb: {names, folders, env} | null, sure}. As it is set (`plan` null: what the agent says), or as the draft of
+ * the setup has it: its partners and its backup place. `fits(id, way)`: only these. `sure`: everything that goes was looked at - only then
+ * nothing found means that nothing goes. Null: no Kopia here - or an older agent, that doesn't say
  */
-function keysGo(plan = null) {
+function keysGo(plan = null, fits = () => true) {
   const k = state && state.kopia_keys;
-  if (!k || !k.container) return null;
-  const names = (what) => (k.partners || []).filter((p) => p[what]).map((p) => p.name);
-  let folder = names('folder');
-  let env = names('env');
-  if (plan) {
-    const kids = (((plan.shares || []).find((x) => x.name === k.share) || {}).children || []).map((c) => String(c).split('/').slice(1).join('/'));
-    const own = !!k.rel && kids.some((c) => c.startsWith(`${k.share}/`) && `${k.path}/`.startsWith(`${c}/`));
-    folder = k.share && (!own || k.stored) ? shareGoesTo(k.share, plan).map((p) => p.name) : [];
-    env = (k.env || []).length ? placeGoesTo(plan).map((p) => p.name) : [];
-  }
-  const usb = k.usb || null;
-  return folder.length || env.length || usb ? { k, folder, env, usb } : null;
+  if (!k || !Array.isArray(k.folders)) return null;
+  const saved = (path) => (k.partners || []).filter((p) => (p.ways || []).some((w) => (path ? w.path === path : w.what === 'env') && fits(p.id, w))).map((p) => p.name);
+  const folders = k.folders.map((f) => ({ path: f.path, share: f.share, kind: f.kind, names: plan && !f.own ? shareGoesTo(f.share, plan).map((p) => p.name) : saved(f.path) })).filter((f) => f.names.length);
+  const env = !plan ? saved(null) : (k.env || []).length ? placeGoesTo(plan).map((p) => p.name) : [];
+  const u = k.usb;
+  const on = (w) => (u.ids || []).some((id) => fits(id, w));
+  const usb = u ? { names: u.names, folders: (u.folders || []).filter((f) => on({ what: 'folder', path: f.path })), env: u.env && on({ what: 'env' }) } : null;
+  const out = plan ? (plan.shares || []).filter((sh) => shareGoesTo(sh.name, plan).length).map((sh) => sh.name) : [];
+  const sure = !!k.env_sure && out.every((n) => (k.looked || []).includes(n)) && (plan || (k.partners || []).every((p) => p.sure)) && !(u && !u.sure);
+  return { k, folders, env, usb: usb && (usb.folders.length || usb.env) ? usb : null, sure };
 }
-/** … in sentences: what goes where, and what to do so it stays here. The first one says what is in that folder at all */
-function keysLines(go) {
+/** … whom they go to, in one list */
+const keysWho = (go) => (go ? [...new Set([...go.folders.flatMap((f) => f.names), ...go.env, ...(go.usb ? go.usb.names : [])])] : []);
+/** … in sentences: what goes where, and what to do so it stays here. `row`: in Kopia's own row of the setup, where the button stands below */
+function keysLines(go, row = false) {
   if (!go) return [];
-  const { k, folder, env, usb } = go;
-  const vars = (k.env || []).join(', ');
-  const out = [];
-  if (folder.length) {
-    out.push(k.stored ? T('keys.stored', { path: k.stored, share: k.share, names: folder.join(', ') })
-      : `${T('keys.goes', { path: k.path, share: k.share, names: folder.join(', ') })} ${T(keysTarget() ? 'keys.way' : 'keys.way_share', { path: k.path, share: k.share })}`);
-  }
-  if (usb && usb.folder) out.push(T('keys.usb', { path: k.path, share: k.share, names: usb.names.join(', ') }));
+  const { k, folders, env, usb } = go;
+  const out = folders.map((f) => {
+    const p = { path: f.path, share: f.share, names: f.names.join(', ') };
+    if (f.kind === 'stored') return T((Office.desks.get('cleanup') || {}).hired ? 'keys.stored' : 'keys.stored_alone', p);
+    if (f.kind !== 'now') return T('keys.old', p);
+    return [T('keys.goes', p), T(keysTarget() ? 'keys.way' : 'keys.way_share', p), keysTarget() && !row ? T('keys.way_button') : ''].filter(Boolean).join(' ');
+  });
+  (usb ? usb.folders : []).forEach((f) => out.push(T('keys.usb', { path: f.path, share: f.share, names: usb.names.join(', ') })));
   const where = [...env, ...(usb && usb.env ? usb.names : [])];
-  if (where.length) out.push(T('keys.env', { vars, names: where.join(', ') }));
+  if (where.length) out.push(T('keys.env', { vars: (k.env || []).join(', '), names: where.join(', ') }));
   return out;
 }
-/** What «Make it a dataset of its own…» takes for Kopia's folder: a folder of its container alone at the top of its share; else null */
+/** What «Make it a dataset of its own…» takes for Kopia's folder: a folder of its container (or its stack) alone at the top of its share; else null */
 function keysTarget(plan = setup.plan) {
   const k = state && state.kopia_keys;
   if (!k || !k.rel || k.own) return null;
   const dir = k.rel.split('/')[0];
-  const users = ((plan && plan.containers) || []).filter((c) => (c.binds || []).some((b) => b.share === k.share && String(b.path || '').split('/')[0] === dir));
-  if (plan && users.some((c) => c.name !== k.container)) return null;
-  const me = users.find((c) => c.name === k.container) || {};
-  return { kind: 'app', name: k.container, share: k.share, dir, stack: me.project || '', members: [k.container] };
+  const all = (plan && plan.containers) || [];
+  const users = all.filter((c) => (c.binds || []).some((b) => b.share === k.share && String(b.path || '').split('/')[0] === dir));
+  const me = all.find((c) => c.name === k.container) || {};
+  const mine = me.project ? all.filter((c) => c.project === me.project).map((c) => c.name) : [k.container];
+  if (plan && users.some((c) => !mine.includes(c.name))) return null;
+  return { kind: 'app', name: me.project || k.container, share: k.share, dir, stack: me.project || '', members: mine };
+}
+/** The chip of Kopia's row: whom its keys go to; nobody - said only when all of it was looked at */
+function keysChip(go) {
+  const who = keysWho(go).join(', ');
+  if (who) return chip(T('setup.ct_kopia_goes', { names: who }), 'warn');
+  return chip(T(go && !go.sure ? 'setup.ct_kopia_unknown' : go && go.k.path ? 'setup.ct_kopia' : 'setup.ct_kopia_runs'), 'quiet');
 }
 
 /** «Partners» as a section: a row per partner office — what the last backup sent there, how fast, what was left out and why */
@@ -2837,8 +2854,7 @@ function partnersSection() {
     if (partnerSpace(p)) meta.appendChild(el('span', 'note', partnerSpace(p)));
     if (p.space && p.space.aside) meta.appendChild(el('span', 'note', [T('partner.space_aside_how', { name: p.name, host: Office.config.host }), restoriHired() ? T('partner.space_aside_see', { name: p.name }) : ''].filter(Boolean).join(' ')));
     if (state.kopia_cache && (state.kopia_cache.partners || []).includes(p.name)) meta.appendChild(el('span', 'note', kopiaCacheText(state.kopia_cache, p.name)));
-    const kk = state.kopia_keys && (state.kopia_keys.partners || []).find((x) => x.id === p.id);
-    if (kk) keysLines({ k: state.kopia_keys, folder: kk.folder ? [p.name] : [], env: kk.env ? [p.name] : [], usb: null }).forEach((t) => meta.appendChild(el('span', 'note', t)));
+    keysLines(keysGo(null, (id) => id === p.id)).forEach((t) => meta.appendChild(el('span', 'note', t)));
     if ((p.units || []).length) meta.appendChild(el('span', 'note', T('partner.units_line', { list: p.units.map(unitLabel).join(', ') })));
     if (p.apply) { const go = el('a', '', T('partner.open_setup')); go.href = '#/backup/setup'; meta.appendChild(go); }
     main.appendChild(meta);
@@ -7718,7 +7734,8 @@ function unitLeft(unit, ids, plan) {
   const excl = dget(`share|${share}|exclude_dataset`, []) || [];
   const folder = (ds) => { const p = ds.split('/').slice(1); return told.get(ds) || (p[0] === share && p.length > 1 ? p.slice(1).join('/') : ds); };
   const kids = sh.children.filter((ds) => typeof ds === 'string' && !/(^|\/)[._]UnraidSecretaryOffice-trash/.test(ds) && !/\.(aside|putback|restored)-\d{8}-\d{6}(\/|$)/.test(ds)
-    && !excl.some((e) => ds === e || ds.startsWith(e + '/'))).map((ds) => ({ dataset: ds, folder: folder(ds) }));
+    && !excl.some((e) => ds === e || ds.startsWith(e + '/'))).map((ds) => ({ dataset: ds, folder: folder(ds) }))
+    .filter((k) => !(((state && state.kopia_keys) || {}).stays || []).includes(`${share}/${k.folder}`));       // 2.1.2: Kopia's own folder, here on purpose
   const top = vm ? (vm.v.own || []).map(String) : af ? kids.filter((k) => k.folder === af.dir).map((k) => k.dataset) : null;
   const mine = top ? kids.filter((k) => top.some((t) => k.dataset.startsWith(t + '/'))) : kids;
   return mine.filter((k) => {
@@ -8032,6 +8049,7 @@ async function setupMakeDataset(target) {
     box.appendChild(el('p', '', what.length ? T('dsw.stops', { list: what.join(', '), n: what.length }) : T('dsw.stops_none')));
   }
   if (j.downtime) box.appendChild(el('p', '', T('dsw.downtime', { duration: fmt.duration(j.downtime), size: fmt.size(j.bytes || 0) })));
+  box.appendChild(el('p', '', T('dsw.no_swap', { share: target.share })));
   box.appendChild(el('p', 'role', T('dsw.how', { dataset: j.target.dataset })));
   // 2.0.4: Ms. Dustdevil not hired - nobody's page shows her storeroom then: where it is
   if (!(Office.desks.get('cleanup') || {}).hired) box.appendChild(el('p', 'role', T('dsw.how_alone', { path: `/mnt/user/${target.share}/.UnraidSecretaryOffice-trash` })));
@@ -8099,6 +8117,10 @@ async function setupMakeFolder(target) {
   const partners = pk ? setupPartners().filter((p) => partnerListOf(pk).includes(p.id)) : [];
   if (partners.length) box.appendChild(el('p', '', T('dfw.partner', { partners: partners.map((p) => p.name).join(', '), share: target.share })));
   if (key && levelOf(key) === 2) box.appendChild(el('p', '', T('dfw.kopia')));
+  // 2.1.2: Kopia's own keys in it: as a plain folder they travel again
+  const keyed = (((state && state.kopia_keys) || {}).folders || []).some((f) => f.own && `${f.path}/`.startsWith(`${target.share}/${target.dir}/`));
+  const gets = keyed ? shareGoesTo(target.share, setup.plan).map((p) => p.name) : [];
+  if (keyed) box.appendChild(el('p', gets.length ? 'callout warn' : '', gets.length ? T('dfw.keys', { share: target.share, names: gets.join(', ') }) : T('dfw.keys_later', { share: target.share })));
   const last = j.last;
   const fresh = !!(last && last.fresh);
   box.appendChild(el('p', '', !last || !last.time ? T('dsw.last_none')
@@ -8598,8 +8620,8 @@ function setupApps(plan) {
     if (c.kopia) main.appendChild(el('div', 'row-meta', T('setup.app_kopia_text')));
     // 2.1.2: … and where its own keys go as the draft stands
     const go = c.kopia && state.kopia_keys && state.kopia_keys.container === c.name ? keysGo(plan) : null;
-    keysLines(go).forEach((t) => main.appendChild(el('p', 'callout warn', t)));
-    if (go && go.folder.length && !go.k.stored && keysTarget(plan)) {
+    keysLines(go, true).forEach((t) => main.appendChild(el('p', 'callout warn', t)));
+    if (go && go.folders.some((f) => f.kind === 'now') && keysTarget(plan)) {
       const b = el('button', 'btn small', T('dsw.make'));
       b.type = 'button';
       b.disabled = !Office.agent.running || live();
@@ -8609,9 +8631,7 @@ function setupApps(plan) {
     row.appendChild(main);
     // in .bk-right like the other rows: at phone width it goes under the description instead of squeezing it
     const right = el('div', 'bk-right');
-    const who = go ? [...new Set([...go.folder, ...go.env, ...(go.usb ? go.usb.names : [])])].join(', ') : '';
-    right.appendChild(who ? chip(T('setup.ct_kopia_goes', { names: who }), 'warn')
-      : chip(T(!c.kopia ? 'setup.ct_office' : state.kopia_keys && state.kopia_keys.path && state.kopia_keys.container === c.name ? 'setup.ct_kopia' : 'setup.ct_kopia_runs'), 'quiet'));
+    right.appendChild(c.kopia ? keysChip(go) : chip(T('setup.ct_office'), 'quiet'));
     row.appendChild(right);
     list.appendChild(row);
   });
@@ -10784,7 +10804,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     truth, rowProt, sharesFact, sumLevel, shareLeftOut, unitLeft, leftLines, partnerSpace, partnerShort, partnerParts, setupDeriveItems, appNoSnap,
     setState: (s) => { state = s; },
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
-    keysGo, keysLines, keysTarget, placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
+    keysGo, keysLines, keysTarget, keysChip, placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
     PRESETS, presetChoose, presetForget, presetKeep, presetChanged, presetKopiaState, firstUpload, presetKeptList, presetStartText,
     presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, setupShown, firstOut, firstOutBox, newIgnores, noSet, noUndo, noRows, noAllButton, setupNewHead, laterBack, laterOver, laterAnswers, laterDone, targetRowNode, noAll, leftOpen, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
     partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,

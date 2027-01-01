@@ -553,13 +553,17 @@ unencrypted USB copies (`files_holes`) hold such datasets. **How full it is** (M
 
 **Kopia's own keys** (2.1.2, J1; `agent/lib/kopiakeys.php`): `repository.config` and `*.kopia-password` lie in Kopia's config folder, usually a plain
 folder of `appdata`. `zfs send` knows no rules, so they went to a partner readable, and up to 2.1.1 the setup said the folder is never backed up. No change of
-the engine: what stays here is a dataset of its own. The ways: the share's dataset to a partner; the old folder «Make it a dataset of its own…» leaves in the
-storeroom (`stored`, still the share's dataset); the backup place with Kopia's template (`KOPIA_KEYS_ENV`: only the NAMES of its variables are read) to a
-partner and to USB disks of plain files; the folder itself on such a disk only without the rule the setup writes (`kopia_own_folder`). Kopia's own copies are
-encrypted. The state's `kopia_keys` (`backupKopiaKeys()`) feeds the overview, the partner's row, Kopia's row in the setup and the Apply dialog (`keysGo(plan)`:
-by the draft); the Night Watchman adds a line to `partner_friend`, whose signature changes only then. What a transfer really brought there is noted
-(`notice|kopia_keys_seen` in declined.json); once nothing brings it there any more, «change the keys» is said until «Done, thanks» (`notice|kopia_keys_known`),
-never while Docker is silent. Files are looked for by name, never read, never on a sleeping disk.
+the engine: what stays here is a dataset of its own. **Looked for by what lies there**, not by where Kopia's container points: `kopiaKeysSearch()` finds both file
+names in every share that goes (`kopiaKeysShares()`), on its awake pools and disks, 4 levels deep (the storeroom 8), at most 3 s a share - so also a folder from
+before a move, a `.before-dataset-…`, a removed or second Kopia, with Docker off. The template: names of variables and arguments with a value (`kopiaKeysNames()`), from
+the container and from every Kopia template on the flash (`kopiaKeysTemplates()`). **Nothing is over or safe unless all of it was looked at** (`sure`, `looked`, `env_sure`):
+a sleeping pool, Docker off or a search out of time leave what was found before (`DATA_DIR/backup/kopia-keys.json`, written only when it changes) and the page says
+«not known». Each way by itself (`ways`, `keysKnown()`: «I know, thanks» holds for that one). `sent` in the same file: where a transfer really brought them (`backupTruth()` `arrived`,
+whatever newer tries did) and since when they no longer go; «change the keys, let the old copies be deleted» (`kopiaKeysPast()`) waits for a run that began
+after that and arrived. A pair made anew is the same partner by its name. Kopia's own folder as a dataset stays here on purpose (`kopiaKeysStays()`): `backupTruth()` leaves it out of
+`left`, and `kopiaKeysEngine()` puts it into the engine's `state/partner-left.json`, where the engine notes what it said once - so the next run doesn't end «with warnings» for it. USB disks of plain
+files follow the share's rules; `/<kopia>/` doesn't fit the other folders' names. The Night Watchman adds a line to `partner_friend`; its signature names the
+ways, and fewer of them is no news (`watchmanPostureLess()`). Files are looked for by name, never read, never on a sleeping disk.
 
 The nightly sending is the engine's phase `partner` (backup/README.md, «Partner offices»). Since 1.72 (engine 2.73) a
 run may send several datasets of one partner side by side, but only while that clearly moves more: one first, one more

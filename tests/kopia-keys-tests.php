@@ -14,103 +14,270 @@ function kopiaKeysTestIni(string $file, string $more = ''): array
     return backupReadSettings($file);
 }
 
-/** Where the keys lie, and which way they go: the partner's dataset, the storeroom, the backup place, a USB disk of plain files */
+/** A server made up in $tmp: a pool `cache` with the shares appdata and Ablage as datasets, its memory and templates there too. Returns the look: fn (array $h): ?array */
+function kopiaKeysTestServer(string $tmp, array $settings): Closure
+{
+    foreach (['cache/appdata/kopia', 'cache/Ablage', 'tpl'] as $d) {
+        @mkdir("$tmp/$d", 0755, true);
+    }
+    @symlink("$tmp/cache", "$tmp/user");
+    $GLOBALS['kopiaKeysFile'] = "$tmp/memory.json";
+    $row = fn (string $m): array => ['mount' => "$tmp/$m", 'fs' => 'zfs', 'source' => $m, 'dev' => '', 'root' => '/', 'options' => '', 'tags' => ''];
+    return function (array $h) use ($tmp, $settings, $row): ?array {
+        if (empty($h['again'])) {
+            unset($GLOBALS['kopiaKeysMemo']);
+        }
+        $kids = $h['children'] ?? [];
+        $conf = ['Config' => ['Env' => $h['env'] ?? ['KOPIA_CONFIG_PATH=/config/repository.config']], 'Mounts' => [['Source' => '/mnt/user/' . ($h['at'] ?? 'appdata/kopia'), 'Destination' => '/config']]];
+        return kopiaKeysKept($settings, $h + ['docker' => ['kopia' => ['name' => 'kopia', 'image' => 'kopia/kopia', 'running' => true]], 'look' => fn () => $conf, 'there' => fn () => true, 'asleep' => [],
+            'mounts' => array_map($row, ['cache', 'cache/appdata', 'cache/Ablage', ...array_map(fn ($c) => "cache/$c", $kids)]), 'locations' => ['appdata' => ['cache'], 'Ablage' => ['cache']],
+            'templates' => "$tmp/tpl", 'mnt' => $tmp, 'targets' => [], 'truth' => ['arrived' => []], 'children' => $kids, 'ended' => [], 'app_shares' => ['appdata' => 1], 'binds' => []]);
+    };
+}
+
+/** What of Kopia's template opens the repository: names only, its arguments too, and never a value */
+function testKopiaKeysNames(): void
+{
+    same('kopia keys names: variables with a value, arguments in both forms; the KopiaUI\'s own login is none', ['--password', '--secret-access-key', 'KOPIA_PASSWORD'],
+        kopiaKeysNames(['KOPIA_PASSWORD' => 'made-up', 'B2_KEY' => '', 'TZ' => 'x'], ['kopia', 'server', '--server-password=ui', '--password=made-up', '--secret-access-key', 'made-up']));
+    same('kopia keys names: -p is Kopia\'s password, in a shell it is not; an argument without its value is nothing', [['--password'], [], []],
+        [kopiaKeysNames([], ['kopia', 'server', '-p', 'made-up']), kopiaKeysNames([], ['/bin/sh', '-c', 'mkdir -p /x && kopia server']), kopiaKeysNames([], ['kopia', '--password', '--ui'])]);
+    $tmp = hardeningTmp('kopia-tpl');
+    $xml = fn (string $repo, string $in): string => "<?xml version=\"1.0\"?><Container version=\"2\"><Name>x</Name><Repository>$repo</Repository>$in</Container>";
+    file_put_contents("$tmp/my-kopia.xml", $xml('kopia/kopia:latest', '<PostArgs>server start --password=made-up-1</PostArgs><ExtraParams>--restart=always -e AWS_SECRET_ACCESS_KEY=made-up-2</ExtraParams><Config Name="P" Target="KOPIA_PASSWORD" Type="Variable">made-up-3</Config><Config Name="B" Target="B2_KEY" Type="Variable"></Config>'));
+    file_put_contents("$tmp/my-other.xml", $xml('example/web', '<Config Name="P" Target="KOPIA_WEBDAV_PASSWORD" Type="Variable">made-up kopia</Config>'));
+    $got = kopiaKeysTemplates($tmp);
+    same('kopia keys names: Unraid\'s templates of Kopia, also without a container', ['--password', 'AWS_SECRET_ACCESS_KEY', 'KOPIA_PASSWORD'], $got);
+    check('kopia keys names: … never a value', !str_contains((string) json_encode($got), 'made-up'));
+    $s = kopiaKeysTestIni("$tmp/s.ini");
+    same('kopia keys names: the container\'s arguments', ['--password'], kopiaKeysFind('kopia', $s, fn () => ['Config' => ['Env' => []], 'Path' => 'kopia', 'Args' => ['server', '--password=made-up'], 'Mounts' => []], fn () => true, [])['env'] ?? null);
+    same('kopia keys names: renamed since the setup - the one with Kopia\'s image; a second one is looked at too; Docker off: nobody is asked for more', [['Kopia2', 'kopia-b'], ['kopia', 'kopia-b'], ['kopia']],
+        [kopiaKeysContainers($s, [['name' => 'Kopia2', 'image' => 'kopia/kopia'], ['name' => 'web', 'image' => 'nginx'], ['name' => 'kopia-b', 'image' => 'kopia/kopia']]),
+         kopiaKeysContainers($s, [['name' => 'kopia-b', 'image' => 'kopia/kopia'], ['name' => 'kopia', 'image' => 'mine/backup']]), kopiaKeysContainers($s, null)]);
+    hardeningRm($tmp);
+}
+
+/** Where the container's own folder lies */
 function testKopiaKeysLook(): void
 {
     $tmp = hardeningTmp('kopia-keys');
     $s = kopiaKeysTestIni("$tmp/settings.ini");
     $box = fn (array $env, string $src = '/mnt/user/appdata/kopia', string $dst = '/config'): array => ['Config' => ['Env' => $env], 'Mounts' => [['Source' => $src, 'Destination' => $dst], ['Source' => '/mnt/user', 'Destination' => '/data']]];
-    $find = fn (?array $i, bool $there = true): ?array => kopiaKeysFind($s, fn () => $i, fn () => $there, []);
+    $find = fn (?array $i, bool $there = true): ?array => kopiaKeysFind('kopia', $s, fn () => $i, fn () => $there, []);
     $conf = 'KOPIA_CONFIG_PATH=/config/repository.config';
     $f = $find($box([$conf, 'KOPIA_PASSWORD=made-up-secret', 'B2_KEY=', 'TZ=Europe/Zurich']));
     same('kopia keys: the config folder by the container\'s own path; of its variables the names that hold a value',
         ['container' => 'kopia', 'share' => 'appdata', 'rel' => 'kopia', 'path' => 'appdata/kopia', 'env' => ['KOPIA_PASSWORD']], $f);
     check('kopia keys: … never the value', !str_contains((string) json_encode($f), 'made-up'));
     same('kopia keys: no path named - Kopia\'s own below its home, through the mapping', 'appdata/kopia/kopia', $find($box(['HOME=/app'], '/mnt/cache/appdata/kopia', '/app/.config'))['path'] ?? null);
-    same('kopia keys: no file there and nothing in the template; Docker silent; the folder in the image, but a key in the template - nothing, nothing, the template alone', [null, null, [null, ['B2_KEY']]],
-        [$find($box([$conf]), false), $find(null), (fn ($x) => [$x['path'], $x['env']])($find($box(['KOPIA_CONFIG_PATH=/other/repository.config', 'B2_KEY=x'])) ?? ['path' => 0, 'env' => 0])]);
+    same('kopia keys: no file there; Docker silent; the folder in the image, but a key in the template', [[null, []], null, [null, ['B2_KEY']]],
+        [(fn ($x) => [$x['path'], $x['env']])($find($box([$conf]), false)), $find(null), (fn ($x) => [$x['path'], $x['env']])($find($box(['KOPIA_CONFIG_PATH=/other/repository.config', 'B2_KEY=x'])))]);
     same('kopia keys: a sleeping disk is not woken - they count as there', 'appdata/kopia',
-        kopiaKeysFind($s, fn () => $box([$conf], '/mnt/disk7/appdata/kopia'), function () { throw new RuntimeException('looked'); }, ['disk7' => true])['path'] ?? null);
+        kopiaKeysFind('kopia', $s, fn () => $box([$conf], '/mnt/disk7/appdata/kopia'), function () { throw new RuntimeException('looked'); }, ['disk7' => true])['path'] ?? null);
 
-    // where they go
-    $plain = ['own' => false, 'stored' => null];
-    $truth = ['partner' => ['a1b2c3d4' => ['share:appdata' => ['ok' => true, 'time' => 5]]], 'children' => []];
-    $go = fn (array $place, array $find, array $truth, array $ended = []): array => array_map(fn ($p) => [$p['name'], $p['folder'], $p['env'], $p['got']], kopiaKeysPartners($s, $find, $place, $truth, $ended));
-    same('kopia keys: the folder with its share to one partner, the template with the backup place to another; what really arrived',
-        [['Vault', true, false, ['folder']], ['Attic', false, true, []]], $go($plain, $f, $truth));
-    same('kopia keys: a pair that ended gets nothing', [['Attic', false, true, []]], $go($plain, $f, $truth, ['a1b2c3d4']));
-    same('kopia keys: a dataset of its own stays here', [], $go(['own' => true, 'stored' => null], ['env' => []] + $f, ['children' => ['appdata/kopia']] + $truth));
-
-    // the old folder in the storeroom goes on travelling
-    @mkdir("$tmp/appdata/" . OFFICE_STOREROOM . '/run1/restore/abcd/kopia.before-dataset-20270101-010203', 0700, true);
-    @mkdir("$tmp/appdata/kopia", 0700, true);
-    $at = kopiaKeysPlace($f, $s, ['appdata/kopia'], ["$tmp/appdata/kopia"], []);
-    $old = 'appdata/' . OFFICE_STOREROOM . '/run1/restore/abcd/kopia.before-dataset-20270101-010203';
-    same('kopia keys: made a dataset of its own - the old folder is still in the storeroom', ['own' => true, 'stored' => $old], $at);
-    same('kopia keys: … and goes along with the share', [['Vault', true, false, ['folder']]], $go($at, ['env' => []] + $f, ['children' => ['appdata/kopia']] + $truth));
-    hardeningRm("$tmp/appdata/" . OFFICE_STOREROOM);
-    same('kopia keys: … emptied - nothing left', ['own' => true, 'stored' => null], kopiaKeysPlace($f, $s, ['appdata/kopia'], ["$tmp/appdata/kopia"], []));
-
-    // a USB disk with plain files
+    // a USB disk with plain files: by the share's own rules, folder by folder
     $files = ['ab12cd34' => ['mode' => 'files', 'name' => 'Stick'], 'ef12cd34' => ['mode' => 'kopia', 'name' => 'Box']];
-    $usb = fn (string $more, array $find, array $t): ?array => kopiaKeysUsb(kopiaKeysTestIni("$tmp/usb.ini", $more), $find, $t);
-    same('kopia keys: a USB disk of plain files - the folder unless a rule leaves it out, the template in any case; a Kopia target: encrypted', [
-        ['names' => ['Stick'], 'folder' => true, 'env' => true], ['names' => ['Stick'], 'folder' => false, 'env' => true], null, null],
-        [$usb('', $f, $files), $usb("[share \"appdata\"]\nmode = kopia\nkopia_ignore = /kopia/\n", $f, $files), $usb("[share \"appdata\"]\nmode = kopia\nkopia_ignore = /kopia/\n", ['env' => []] + $f, $files),
-         $usb('', $f, ['ef12cd34' => $files['ef12cd34']])]);
+    $fold = [['share' => 'appdata', 'rel' => 'kopia', 'path' => 'appdata/kopia', 'kind' => 'now', 'own' => false, 'since' => 0], ['share' => 'appdata', 'rel' => 'kopia.before-dataset-20270101-010203', 'path' => 'appdata/kopia.before-dataset-20270101-010203', 'kind' => 'old', 'own' => false, 'since' => 0]];
+    $usb = function (string $more, array $env, array $t, array $whole = ['appdata' => true, 'Ablage' => true]) use ($tmp, $fold): ?array {
+        $u = kopiaKeysUsb(kopiaKeysTestIni("$tmp/usb.ini", $more), $fold, ['names' => $env, 'since' => 0, 'sure' => true], $whole, $t, ['appdata' => 1]);
+        return $u === null ? null : [$u['names'], array_column($u['folders'], 'path'), $u['env'], $u['sure']];
+    };
+    $rule = "[share \"appdata\"]\nmode = kopia\nkopia_ignore = /kopia/\n";
+    same('kopia keys: a USB disk of plain files - the rule for /kopia/ leaves out that folder alone, the copy beside it goes; the template in any case; a Kopia target: encrypted', [
+        [['Stick'], ['appdata/kopia', 'appdata/kopia.before-dataset-20270101-010203'], true, true], [['Stick'], ['appdata/kopia.before-dataset-20270101-010203'], false, true], null],
+        [$usb('', ['KOPIA_PASSWORD'], $files), $usb($rule, [], $files), $usb('', ['KOPIA_PASSWORD'], ['ef12cd34' => $files['ef12cd34']])]);
+    same('kopia keys: a USB disk - every folder left out: nothing; not all looked at: not known', [null, [['Stick'], [], false, false]],
+        [$usb("[share \"appdata\"]\nmode = kopia\nkopia_ignore = /kopia*/\n", [], $files), $usb("[share \"appdata\"]\nmode = kopia\nkopia_ignore = /kopia*/\n", [], $files, ['appdata' => false, 'Ablage' => true])]);
     hardeningRm($tmp);
 }
 
-/** «Change the keys» is said only to one whose copy really had them, once they go there no more, and until he says he did */
-function testKopiaKeysPast(): void
+/** The review's first point: found by what lies there - after a move, a failed storing away, with Kopia removed or doubled, with Docker off */
+function testKopiaKeysFound(): void
 {
-    $tmp = hardeningTmp('kopia-keys-past');
-    $was = $GLOBALS['backupDeclineDir'] ?? null;
-    $GLOBALS['backupDeclineDir'] = $tmp;
+    $tmp = hardeningTmp('kopia-found');
+    $was = $GLOBALS['kopiaKeysFile'] ?? null;
     try {
         $s = kopiaKeysTestIni("$tmp/settings.ini");
-        $k = ['container' => 'kopia', 'share' => 'appdata', 'rel' => 'kopia', 'path' => 'appdata/kopia', 'env' => [], 'own' => false, 'stored' => null, 'usb' => null];
-        $p = fn (array $got): array => [['id' => 'a1b2c3d4', 'name' => 'Vault', 'folder' => true, 'env' => false, 'got' => $got]];
-        $say = fn (array $partners, array $more = []): array => array_map(fn ($x) => [$x['name'], $x['shares']], backupKopiaKeys($s, $more + $k + ['partners' => $partners], fn () => false)['past'] ?? ['none']);
-        same('kopia keys past: set to go there, but nothing arrived - nothing noted, nothing said later', [[], [], false], [$say($p([])), $say([]), is_file("$tmp/declined.json")]);
-        same('kopia keys past: arrived and still going - the way to keep them here comes first', [], $say($p(['folder'])));
-        same('kopia keys past: they go there no more - now it is said, naming the share', [['Vault', ['appdata']]], $say([]));
-        same('kopia keys past: Docker silent - nothing is known, nothing is claimed', null, backupKopiaKeys(['kopia' => ['container' => 'uso-no-such-box']], null, fn () => false));
-        same('kopia keys past: Kopia moved its folder, the one before still lies there with its keys - not over', [],
-            backupKopiaKeys($s, ['share' => 'system', 'rel' => 'kopia2', 'path' => 'system/kopia2'] + $k + ['partners' => []], fn ($sh, $rel) => "$sh/$rel" === 'appdata/kopia')['past']);
-        $all = backupDeclined();
-        backupDeclineWrite(['notice|kopia_keys_known' => ['value' => ['a1b2c3d4|past'], 'time' => 9]] + $all);
-        same('kopia keys past: «Done, thanks» - quiet', [], $say([]));
-        backupDeclineKeepPlace();
-        same('kopia keys past: … letting Mr. Backupsy go keeps both notes', ['notice|kopia_keys_known', 'notice|kopia_keys_seen'], (function () { $x = array_keys(backupDeclined()); sort($x); return $x; })());
-        $say($p(['folder']));
-        same('kopia keys past: second time - they went there again and stopped again: said again', [['Vault', ['appdata']]], $say([]));
+        $look = kopiaKeysTestServer($tmp, $s);
+        $put = function (string $rel, string $file = 'repository.config') use ($tmp): void { @mkdir("$tmp/cache/appdata/$rel", 0755, true); touch("$tmp/cache/appdata/$rel/$file"); };
+        $ways = fn (?array $k, string $id = 'a1b2c3d4'): array => array_map(fn ($w) => [$w['path'] ?? implode(',', $k['env']), $w['kind']], array_column($k['partners'] ?? [], 'ways', 'id')[$id] ?? []);
+        $put('kopia');
+        $k = $look([]);
+        same('kopia found: the container\'s folder goes with its share', [[['appdata/kopia', 'now']], ['appdata', 'Ablage'], true], [$ways($k), $k['looked'], $k['env_sure']]);
+        $k = $look(['children' => ['appdata/kopia']]);
+        same('kopia found: a dataset of its own stays here - and nothing else goes', [[], true, null], [$ways($k), $k['own'], $k['stored']]);
+        // the copy the job leaves beside it when it can't be stored away, or that was put back out of the storeroom
+        $put('kopia.before-dataset-20270101-010203');
+        $put(OFFICE_STOREROOM . '/run1/restore/abcd/kopia.before-dataset-20270102-010203/sub', 'repository.config.kopia-password');
+        $k = $look(['children' => ['appdata/kopia']]);
+        same('kopia found: the old folder beside it and the one in the storeroom go', [['appdata/' . OFFICE_STOREROOM . '/run1/restore/abcd/kopia.before-dataset-20270102-010203/sub', 'stored'], ['appdata/kopia.before-dataset-20270101-010203', 'old']], $ways($k));
+        hardeningRm("$tmp/cache/appdata/kopia.before-dataset-20270101-010203");
+        hardeningRm("$tmp/cache/appdata/" . OFFICE_STOREROOM);
+        same('kopia found: both gone - nothing goes, seen at the next look, not half an hour later', [], $ways($look(['children' => ['appdata/kopia'], 'again' => true])));
+        // Kopia moved into another share: its folder from before lies on
+        $k = $look(['at' => 'system/kopia', 'children' => []]);
+        same('kopia found: Kopia moved - the folder it had goes on travelling', [['appdata/kopia', 'old']], $ways($k));
+        same('kopia found: Kopia removed - the same, and no container', [null, [['appdata/kopia', 'old']]], [($k = $look(['docker' => []]))['container'], $ways($k)]);
+        $put('kopia-two/config');
+        same('kopia found: a second Kopia\'s folder', [['appdata/kopia', 'now'], ['appdata/kopia-two/config', 'old']], $ways($look([])));
+        hardeningRm("$tmp/memory.json");
+        same('kopia found: Docker off, nothing known from before - the files speak', [[['appdata/kopia', 'old'], ['appdata/kopia-two/config', 'old']], false], [$ways($k = $look(['docker' => null])), $k['env_sure']]);
+        // too deep or a file of another name: not Kopia's
+        hardeningRm("$tmp/cache/appdata/kopia-two");
+        $put('plex/a/b/c/d/e');
+        $put('web', 'repository.config.txt');
+        same('kopia found: looked at flat, by these two names alone', [['appdata/kopia', 'now']], $ways($look([])));
+        // the template with the backup place
+        file_put_contents("$tmp/tpl/my-old.xml", '<?xml version="1.0"?><Container><Repository>kopia/kopia</Repository><Config Target="KOPIA_PASSWORD" Type="Variable">made-up</Config></Container>');
+        same('kopia found: the template of a Kopia that was removed goes with the backup place', [['KOPIA_PASSWORD', 'env']], $ways($look(['docker' => []]), 'b1b2c3d4'));
+        same('kopia found: no Kopia anywhere - nothing to say', null, (function () use ($tmp, $s) {
+            $GLOBALS['kopiaKeysFile'] = "$tmp/other.json";
+            $x = kopiaKeysTestServer("$tmp/empty", $s);
+            return $x(['docker' => []]);
+        })());
     } finally {
-        if ($was === null) {
-            unset($GLOBALS['backupDeclineDir']);
-        } else {
-            $GLOBALS['backupDeclineDir'] = $was;
-        }
+        unset($GLOBALS['kopiaKeysMemo']);
+        if ($was === null) { unset($GLOBALS['kopiaKeysFile']); } else { $GLOBALS['kopiaKeysFile'] = $was; }
         hardeningRm($tmp);
     }
 }
 
-/** The Night Watchman: Kopia's keys among what a friend gets are news, even after «I know, thanks» to the friend's copies */
+/** The second point: asleep, Docker off, a fresh start or a search out of time - what was found stands, nothing is called safe or over */
+function testKopiaKeysAsleep(): void
+{
+    $tmp = hardeningTmp('kopia-asleep');
+    $was = $GLOBALS['kopiaKeysFile'] ?? null;
+    try {
+        $s = kopiaKeysTestIni("$tmp/settings.ini");
+        $look = kopiaKeysTestServer($tmp, $s);
+        $old = 'kopia.before-dataset-20270101-010203';
+        mkdir("$tmp/cache/appdata/$old");
+        touch("$tmp/cache/appdata/$old/repository.config");
+        $at = ['children' => ['appdata/kopia'], 'truth' => ['arrived' => ['a1b2c3d4' => ['share:appdata' => 500]]], 'now' => 1000];
+        $of = fn (?array $k): array => [array_column(array_column($k['partners'] ?? [], 'ways', 'id')['a1b2c3d4'] ?? [], 'path'), array_column($k['partners'] ?? [], 'sure', 'id')['a1b2c3d4'] ?? true, array_column($k['past'] ?? [], 'name'), $k['looked'] ?? null];
+        same('kopia asleep: the first look ever, the pool asleep - not known, nothing claimed', [[], false, [], []], $of($look(['asleep' => ['cache' => true]] + $at)));
+        $up = $of($look($at));
+        same('kopia asleep: awake - found', [["appdata/$old"], true, [], ['appdata', 'Ablage']], $up);
+        same('kopia asleep: the pool asleep - what was found stands, not called over', [["appdata/$old"], false, [], []], $of($look(['asleep' => ['cache' => true]] + $at)));
+        $tip = fn (?array $k): array => array_map(fn ($p) => array_column($p['ways'], 'key'), $k['partners'] ?? []);
+        same('kopia asleep: Docker off - the same ways, for the Night Watchman too', $tip($look($at)), $tip($look(['docker' => null] + $at)));
+        same('kopia asleep: a pool that isn\'t there is no empty share', [["appdata/$old"], false, [], ['Ablage']], $of($look(['mounts' => [['mount' => "$tmp/cache/Ablage", 'fs' => 'zfs', 'source' => 'x']] + [1 => ['mount' => "$tmp/cache", 'fs' => 'zfs', 'source' => 'x']], 'locations' => ['appdata' => ['gone'], 'Ablage' => ['cache']]] + $at)));
+        $file = (string) file_get_contents("$tmp/memory.json");
+        $look($at);
+        same('kopia asleep: nothing new - the note is not written again', $file, (string) file_get_contents("$tmp/memory.json"));
+        // deleted, and only then it is over
+        hardeningRm("$tmp/cache/appdata/$old");
+        same('kopia asleep: deleted while the pool is awake - over, once looked at', [[], true, ['Vault'], ['appdata', 'Ablage']], $of($look(['now' => 2000] + $at)));
+        same('kopia asleep: … asleep again: nobody claims it', [[], false, [], []], $of($look(['asleep' => ['cache' => true], 'now' => 2100] + $at)));
+        same('kopia asleep: a search out of time is not all of it', [false, true], (function () use ($tmp) {
+            $x = kopiaKeysSearch('appdata', [['mount' => "$tmp/cache", 'fs' => 'zfs']], [], ['cache'], $tmp, 0);
+            $y = kopiaKeysSearch('appdata', [['mount' => "$tmp/cache", 'fs' => 'zfs']], [], ['cache', 'disk4'], $tmp);
+            return [$y['whole'], kopiaKeysSearch('appdata', [['mount' => "$tmp/cache", 'fs' => 'zfs']], [], ['cache'], $tmp)['whole']];
+        })());
+    } finally {
+        unset($GLOBALS['kopiaKeysMemo']);
+        if ($was === null) { unset($GLOBALS['kopiaKeysFile']); } else { $GLOBALS['kopiaKeysFile'] = $was; }
+        hardeningRm($tmp);
+    }
+}
+
+/** «Change the keys, let the old copies be deleted»: only where they really arrived, once they go there no more - and once a copy without them is there */
+function testKopiaKeysPast(): void
+{
+    $tmp = hardeningTmp('kopia-keys-past');
+    $s = kopiaKeysTestIni("$tmp/settings.ini");
+    hardeningRm($tmp);
+    $fold = [['share' => 'appdata', 'rel' => 'kopia', 'path' => 'appdata/kopia', 'kind' => 'now', 'own' => false, 'since' => 0]];
+    $env = ['names' => [], 'since' => 0, 'sure' => true];
+    $all = ['appdata' => true, 'Ablage' => true];
+    $truth = fn (?int $at): array => ['arrived' => $at === null ? [] : ['a1b2c3d4' => ['share:appdata' => $at]], 'children' => []];
+    $go = fn (array $f, array $t, array $whole = ['appdata' => true, 'Ablage' => true]): array => kopiaKeysPartners($s, $f, $env, $whole, $t);
+    $say = fn (array $sent, array $f, array $t): array => array_map(fn ($x) => [$x['name'], $x['shares'], $x['ready']], kopiaKeysPast($sent, $go($f, $t), $s, $t));
+    same('kopia past: the folder with its share to one partner, the template with the backup place to another; what really arrived',
+        [['Vault', ['folder|appdata/kopia' => true]], ['Attic', ['env' => false]]], array_map(fn ($p) => [$p['name'], array_column($p['ways'], 'got', 'key')], kopiaKeysPartners($s, $fold, ['names' => ['B2_KEY']] + $env, $all, $truth(100))));
+    same('kopia past: a pair that ended gets nothing', [], kopiaKeysPartners($s, $fold, $env, $all, $truth(100), ['a1b2c3d4']));
+    same('kopia past: there only since 200, the newest copy began at 100 - not there yet', false, $go([['since' => 200] + $fold[0]], $truth(100))[0]['ways'][0]['got']);
+    $none = kopiaKeysSent([], $go($fold, $truth(null)), 50);
+    same('kopia past: set to go there, nothing arrived - nothing noted', [], $none);
+    $sent = kopiaKeysSent([], $go($fold, $truth(100)), 150);
+    same('kopia past: arrived and still going - the way to keep them here comes first', [], $say($sent, $fold, $truth(100)));
+    $over = kopiaKeysSent($sent, $go([], $truth(100)), 200);
+    same('kopia past: they go there no more - first a backup', [['Vault', ['appdata'], false]], $say($over, [], $truth(100)));
+    same('kopia past: a run that began before that arrived - still first a backup; one that began after it: now the old copies', [false, true], [$say($over, [], $truth(199))[0][2], $say($over, [], $truth(201))[0][2]]);
+    same('kopia past: the share no longer goes there at all - there will be no such run', true, kopiaKeysPast($over, [], array_diff_key($s, ['share|appdata' => 1]), $truth(100))[0]['ready'] ?? null);
+    same('kopia past: not all looked at - nothing ends', $sent, kopiaKeysSent($sent, $go([], $truth(100), ['appdata' => false, 'Ablage' => true]), 200));
+    same('kopia past: … and nothing that had ended is said', [], kopiaKeysPast($over, $go([], $truth(100), ['appdata' => false, 'Ablage' => true]), $s, $truth(100)));
+    $back = kopiaKeysSent($over, $go($fold, $truth(100)), 300);
+    same('kopia past: back again - its end is taken back; stopped a second time: said anew, from then on', [null, 400], [$back['a1b2c3d4']['ways']['folder|appdata/kopia']['ended'], kopiaKeysPast(kopiaKeysSent($back, $go([], $truth(100)), 400), [], $s, $truth(100))[0]['ended']]);
+    // the same partner paired anew: another id, the same name
+    $new = ['d1b2c3d4' => ['name' => 'Vault'] + $sent['a1b2c3d4']];
+    same('kopia past: paired anew and it gets the keys - only that is said', [], $say(kopiaKeysSent($new, $go($fold, $truth(100)), 200), $fold, $truth(100)));
+    same('kopia past: paired anew, both ended - one entry with both', [['a1b2c3d4', 'd1b2c3d4']], array_column(kopiaKeysPast(kopiaKeysSent($new + $sent, [], 200), [], $s, $truth(300)), 'ids'));
+
+    // what the history says: a unit that arrived once did, however the tries after it went
+    $tmp = hardeningTmp('kopia-arrived');
+    mkdir("$tmp/state");
+    $run = fn (int $at, array $p): string => json_encode(['run' => "r$at", 'result' => 'ok', 'started' => $at, 'finished' => $at + 50, 'partner' => ['partners' => [['id' => 'a1b2c3d4', 'name' => 'Vault']]] + $p]) . "\n";
+    file_put_contents("$tmp/state/history.jsonl", $run(1000, ['done' => [['id' => 'a1b2c3d4', 'unit' => 'share:appdata', 'bytes' => 1]]]) . $run(2000, ['failed' => [['id' => 'a1b2c3d4', 'unit' => 'share:appdata', 'why' => 'link_lost']]]));
+    $t = backupTruth($tmp, "$tmp/none", "$tmp/none");
+    same('kopia past: the newest try failed - what arrived before is not forgotten', [false, 1000], [$t['partner']['a1b2c3d4']['share:appdata']['ok'] ?? null, $t['arrived']['a1b2c3d4']['share:appdata'] ?? null]);
+    hardeningRm($tmp);
+}
+
+/** Advised and done is no warning: Kopia's folder as a dataset stays here, the copies «lack» nothing and the engine is told it was said */
+function testKopiaKeysStays(): void
+{
+    $tmp = hardeningTmp('kopia-stays');
+    $was = $GLOBALS['kopiaKeysFile'] ?? null;
+    try {
+        $s = kopiaKeysTestIni("$tmp/settings.ini");
+        $fold = [['share' => 'appdata', 'rel' => 'kopia/config', 'path' => 'appdata/kopia/config', 'kind' => 'now', 'own' => true, 'since' => 0]];
+        $binds = fn (string $name, string $path): array => [['name' => 'kopia', 'binds' => [['share' => 'appdata', 'path' => 'kopia']]], ['name' => $name, 'binds' => [['share' => 'appdata', 'path' => $path]]]];
+        same('kopia stays: its own dataset; one that looks at all of appdata is no other user; another app in it is: then it is missed', [['appdata/kopia'], ['appdata/kopia'], []],
+            [kopiaKeysStays($fold, ['appdata/kopia'], [], ['kopia']), kopiaKeysStays($fold, ['appdata/kopia'], $binds('krusader', ''), ['kopia']), kopiaKeysStays($fold, ['appdata/kopia'], $binds('web', 'kopia/html'), ['kopia'])]);
+        mkdir("$tmp/state");
+        $GLOBALS['kopiaKeysFile'] = "$tmp/memory.json";
+        $left = fn (string $f): array => ['id' => 'a1b2c3d4', 'unit' => 'share:appdata', 'dataset' => "cache/appdata/$f", 'folder' => $f];
+        file_put_contents("$tmp/state/history.jsonl", json_encode(['run' => 'r1', 'result' => 'ok', 'started' => 1000, 'finished' => 1050,
+            'partner' => ['partners' => [['id' => 'a1b2c3d4', 'name' => 'Vault']], 'done' => [['id' => 'a1b2c3d4', 'unit' => 'share:appdata', 'bytes' => 1]], 'left_out' => [$left('kopia'), $left('fotos')]]]) . "\n");
+        $lacks = fn (): array => array_merge(...array_column(backupPartnerLeft($s, backupTruth($tmp, "$tmp/none", "$tmp/none"))['partners'] ?? [], 'list'));
+        $before = $lacks();
+        file_put_contents("$tmp/memory.json", json_encode(['v' => 1, 'stays' => ['appdata/kopia']]));
+        same('kopia stays: before the advice both are missed there, after it only the other folder', [['appdata/kopia', 'appdata/fotos'], ['appdata/fotos']], [$before, $lacks()]);
+        // the engine's own note of what it said once
+        file_put_contents("$tmp/state/partner-left.json", json_encode(['a1b2c3d4' => ['share:appdata' => ['cache/appdata/fotos']], 'zz' => 1]));
+        $mounts = [['mount' => '/mnt/cache/appdata/kopia', 'fs' => 'zfs', 'source' => 'cache/appdata/kopia'], ['mount' => '/mnt/cache/appdata/web', 'fs' => 'zfs', 'source' => 'cache/appdata/web']];
+        kopiaKeysEngine($s, ['appdata/kopia'], $mounts, "$tmp/state");
+        same('kopia stays: the engine\'s note has it beside what it said before, and nothing else of it changes', ['a1b2c3d4' => ['share:appdata' => ['cache/appdata/fotos', 'cache/appdata/kopia']], 'zz' => 1], readJson("$tmp/state/partner-left.json"));
+        $src = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh');
+        check('kopia stays: … in the shape the engine reads', str_contains($src, '.[$id][$u] // [] | if type == "array"') && str_contains($src, '"$UB_STATE/partner-left.json"') && str_contains($src, 'grep -Fxq -- "$ds" <<<"$told" && continue'));
+        file_put_contents("$tmp/state/partner-left.json", 'broken');
+        kopiaKeysEngine($s, ['appdata/kopia'], $mounts, "$tmp/state");
+        same('kopia stays: a file that can\'t be read is left alone', 'broken', file_get_contents("$tmp/state/partner-left.json"));
+    } finally {
+        if ($was === null) { unset($GLOBALS['kopiaKeysFile']); } else { $GLOBALS['kopiaKeysFile'] = $was; }
+        hardeningRm($tmp);
+    }
+}
+
+/** The Night Watchman: Kopia's keys among what a friend gets are news, each way once; fewer of them is none */
 function testKopiaKeysWatchman(): void
 {
     $tip = function (?array $keys): array {
         $seen = ['partner' => ['lines' => [], 'pairs' => ['a1b2c3d4' => ['name' => 'Vault', 'address' => '10.0.0.9', 'trust' => 'friend', 'sends' => true]], 'keys' => $keys ?? []]];
-        $t = array_column(watchmanPosture([], $seen), null, 'id')['partner_friend'] ?? [];
-        return [$t['p'] ?? null, $t['sig'] ?? null];
+        return array_column(watchmanPosture([], $seen), null, 'id')['partner_friend'] ?? [];
     };
-    [$p0, $s0] = $tip(null);
-    [$p1, $s1] = $tip(['a1b2c3d4' => ['path' => 'appdata/kopia', 'stored' => false, 'env' => ['KOPIA_PASSWORD']]]);
-    same('watch kopia keys: what goes to which friend', [['appdata/kopia', 'Vault', 'KOPIA_PASSWORD', 'Vault'], false],
-        [[$p1['keys'] ?? null, $p1['keys_names'] ?? null, $p1['env'] ?? null, $p1['env_names'] ?? null], isset($p0['keys']) || isset($p0['env'])]);
-    check('watch kopia keys: … news beside what was known', $s0 !== null && $s0 !== $s1);
+    $none = $tip(null);
+    $one = $tip(['a1b2c3d4' => ['paths' => ['appdata/kopia'], 'stored' => false, 'env' => ['KOPIA_PASSWORD']]]);
+    $two = $tip(['a1b2c3d4' => ['paths' => ['appdata/kopia', 'appdata/kopia-old'], 'stored' => false, 'env' => ['KOPIA_PASSWORD']]]);
+    same('watch kopia keys: what goes to which friend', [['appdata/kopia', 'Vault', 'KOPIA_PASSWORD', 'Vault'], 'appdata/kopia, appdata/kopia-old', false],
+        [[$one['p']['keys'] ?? null, $one['p']['keys_names'] ?? null, $one['p']['env'] ?? null, $one['p']['env_names'] ?? null], $two['p']['keys'] ?? null, isset($none['p']['keys']) || isset($none['p']['env'])]);
+    $knows = fn (array $said, array $tip): bool => watchmanPostureIsKnown($tip, ['acks' => ['partner_friend' => ['sig' => $said['sig'], 'time' => 1]]]);
+    same('watch kopia keys: news beside what was known; «I know, thanks» holds for it, and when a way is gone or can\'t be seen; a new way is news', [false, true, true, false],
+        [$knows($none, $one), $knows($one, $one), $knows($one, $none), $knows($one, $two)]);
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $w = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/watchman/lang/$l.json"), true);
-        check("watch kopia keys: said with its way out ($l)", str_contains($w['posture.partner_friend.keys'] ?? '', '{path}') && str_contains($w['posture.partner_friend.stored'] ?? '', '{names}') && str_contains($w['posture.partner_friend.env'] ?? '', '{env}'));
+        check("watch kopia keys: said with its way out ($l)", str_contains($w['posture.partner_friend.keys'] ?? '', '{path}') && str_contains($w['posture.partner_friend.stored'] ?? '', '{names}') && str_contains($w['posture.partner_friend.stored_alone'] ?? '', '{path}') && str_contains($w['posture.partner_friend.env'] ?? '', '{env}'));
     }
 }
 
@@ -122,41 +289,13 @@ function testKopiaKeysPage(): void
         check('kopia keys page: node is missing here - skipped', true);
         return;
     }
-    $tmp = hardeningTmp('kopia-keys-page');
-    file_put_contents("$tmp/t.js", <<<'JS'
-const fs = require('fs');
-globalThis.OFFICE_DESK_TESTS = {};
-const T = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
-const el = (tag, cls, t) => ({ tag, className: cls || '', textContent: t == null ? '' : String(t), children: [], dataset: {}, style: {}, appendChild(c) { this.children.push(c); return c; }, append(...c) { this.children.push(...c); }, setAttribute() {}, addEventListener() {} });
-globalThis.Office = { scope: () => T, t: T, el, fmt: { size: (b) => `${b} B`, relative: (t) => `R${t}`, date: (t) => `D${t}` }, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {}, selbar: () => {},
-  has: () => true, strings: {}, store: () => null, storeJson: () => null, agent: { running: true }, config: { host: 'me' }, desks: new Map(), place: (k, n) => n, keepInPlace: () => {}, sections: () => ({ places: () => [] }), dialog: () => {}, namesSome: (l) => l.join(', ') };
-(0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
-const b = OFFICE_DESK_TESTS.backup;
-const S = b.setup;
-const ID = '2ec7accd';
-const plan = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')).plan;
-const k = { container: 'Kopia', share: 'appdata', rel: 'kopia', path: 'appdata/kopia', env: [], own: false, stored: null, partners: [], usb: null, past: [], known: [] };
-const said = (keys, ids, kids) => {
-  b.setState({ kopia_keys: keys });
-  S.plan = JSON.parse(JSON.stringify(plan));
-  S.plan.shares.find((x) => x.name === 'appdata').children = kids;
-  S.plan.shares.find((x) => x.name === 'appdata').partner_ok = true;
-  b.setupDraftFromPlan();
-  b.dset('share|appdata|mode', 'snapshot');
-  b.dset('share|appdata|partner', ids);
-  return b.keysLines(b.keysGo(S.plan)).map((t) => t.split(' {')[0].split(' ')[0]);
-};
-const out = { none: said(k, [], []), draft: said(k, [ID], []), own: said(k, [ID], ['cache/appdata/kopia']), stored: said({ ...k, own: true, stored: 'appdata/x' }, [ID], ['cache/appdata/kopia']),
-  usb: said({ ...k, env: ['KOPIA_PASSWORD'], usb: { names: ['Stick'], folder: true, env: true } }, [], []), old: said(undefined, [ID], []) };
-b.setState({ kopia_keys: { ...k, partners: [{ id: ID, name: 'Tower', folder: true, env: false, got: [] }] } });
-out.now = b.keysLines(b.keysGo())[0];
-console.log(JSON.stringify(out));
-JS);
-    $raw = (string) shell_exec(implode(' ', array_map('escapeshellarg', [$node, "$tmp/t.js", OFFICE_WEB . '/desks/backup/desk.js', OFFICE_DIR . '/tests/ui/states/post/backup.setup_get.json'])) . ' 2>&1');
-    $r = json_decode($raw, true) ?: ['raw' => substr($raw, 0, 2000)];
+    $r = json_decode((string) shell_exec(implode(' ', array_map('escapeshellarg', [$node, OFFICE_DIR . '/tests/kopiakeys.js', OFFICE_WEB . '/desks/backup/desk.js', OFFICE_DIR . '/tests/ui/states/post/backup.setup_get.json'])) . ' 2>&1'), true) ?: [];
     same('kopia keys page: going nowhere - quiet; put onto a partner in the draft - said before Apply; a dataset of its own - quiet; an older agent - quiet', [[], ['keys.goes'], [], []],
         [$r['none'] ?? $r, $r['draft'] ?? null, $r['own'] ?? null, $r['old'] ?? null]);
-    same('kopia keys page: the old copy in the storeroom; a USB disk of plain files with the folder and the template', [['keys.stored'], ['keys.usb', 'keys.env']], [$r['stored'] ?? null, $r['usb'] ?? null]);
-    check('kopia keys page: as it is set, with the way to keep it here', str_starts_with($r['now'] ?? '', 'keys.goes {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way'), $r['now'] ?? '');
-    hardeningRm($tmp);
+    same('kopia keys page: the old copy in the storeroom, with Ms. Dustdevil and without her; any other old folder; a USB disk of plain files with the folder and the template',
+        [['keys.stored'], ['keys.stored_alone'], ['keys.goes', 'keys.old'], ['keys.usb', 'keys.env']], [$r['stored'] ?? null, $r['alone'] ?? null, $r['second'] ?? null, $r['usb'] ?? null]);
+    same('kopia keys page: as it is set, with the way to keep it here - and in Kopia\'s own row without the pointer to it', ['keys.goes {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way_button', 'keys.goes {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way {"path":"appdata/kopia","share":"appdata","names":"Tower"}'], [$r['now'] ?? '', $r['row'] ?? '']);
+    same('kopia keys page: the chip - to whom; to nobody only when all was looked at; else not known; a share just put onto a partner was not looked at yet', ['setup.ct_kopia_goes {"names":"PartnerNAS"}', 'setup.ct_kopia', 'setup.ct_kopia_unknown', 'setup.ct_kopia_unknown', 'setup.ct_kopia_unknown'], $r['chips'] ?? null);
+    same('kopia keys page: in a Compose stack the dataset\'s dialog names the stack and its containers', [['kind' => 'app', 'name' => 'backup', 'share' => 'appdata', 'dir' => 'kopia', 'stack' => 'backup', 'members' => ['Kopia', 'kopia-db']], ['Kopia', '', ['Kopia']]], [$r['stack'] ?? null, $r['alone_ct'] ?? null]);
+    same('kopia keys page: what stays here on purpose is no «without …» in the setup', [['kopia', 'web'], ['web']], [$r['left'] ?? null, $r['left_stays'] ?? null]);
 }

@@ -1407,22 +1407,18 @@ function backupProtectionSet(string $path, int $depth, array $s, ?array $appShar
 }
 
 /**
- * The partner offices that should keep a path (settings.ini's units, backupPartnersFromSettings()) and whether their
- * newest try received it ($truth: the history; null: as set). The unit a path travels in: its share (`share:<s>`, the
- * backup place's share also as `place`) — but a folder in a dataset of its own (a ZFS child of the share's dataset) is
- * no part of the share's stream (engine: `zfs send` without -R) and goes only as its app's (`app:<a>`, [app] folder) or
- * its VM's own unit (`vm:<v>`, its folder in a VM share). $at as backupProtectionSet() leaves it. 2.0.2: `lacks`, only when
- * there is something: the folders below the path that stayed here when its unit went (by what the engine sent, never by the names).
+ * The units of settings.ini a path ($at: {share, rel}) travels in to a partner, whoever gets them: its share's (and the place's), or -
+ * in a dataset of its own - its app's or VM's own; none: it goes with nothing. $children ("<share>/<sub>"): the tests', else the mount table.
  *
- * @return list<array{name: string, ok: bool, why: string, code: string, lacks?: list<string>}>
+ * @return list<string>
  */
-function backupProtectionPartners(array $s, array $at, ?array $truth): array
+function backupPathUnits(array $s, array $at, ?array $children = null): array
 {
     $share = $at['share'] ?? null;
     if ($share === null) {
         return [];
     }
-    $child = backupChildDataset($share, (string) ($at['rel'] ?? ''), $truth['children'] ?? null);
+    $child = backupChildDataset($share, (string) ($at['rel'] ?? ''), $children);
     $units = [];
     if ($child === null) {
         $units[] = "share:$share";
@@ -1441,6 +1437,26 @@ function backupProtectionPartners(array $s, array $at, ?array $truth): array
                 $units[] = "vm:$v[1]";
             }
         }
+    }
+    return $units;
+}
+
+/**
+ * The partner offices that should keep a path (settings.ini's units, backupPartnersFromSettings()) and whether their
+ * newest try received it ($truth: the history; null: as set). The unit a path travels in: its share (`share:<s>`, the
+ * backup place's share also as `place`) — but a folder in a dataset of its own (a ZFS child of the share's dataset) is
+ * no part of the share's stream (engine: `zfs send` without -R) and goes only as its app's (`app:<a>`, [app] folder) or
+ * its VM's own unit (`vm:<v>`, its folder in a VM share). $at as backupProtectionSet() leaves it. 2.0.2: `lacks`, only when
+ * there is something: the folders below the path that stayed here when its unit went (by what the engine sent, never by the names).
+ *
+ * @return list<array{name: string, ok: bool, why: string, code: string, lacks?: list<string>}>
+ */
+function backupProtectionPartners(array $s, array $at, ?array $truth): array
+{
+    $share = $at['share'] ?? null;
+    $units = backupPathUnits($s, $at, $truth['children'] ?? null);
+    if (!$units) {
+        return [];
     }
     $out = [];
     foreach (backupPartnersFromSettings($s) as $p) {
@@ -1566,6 +1582,7 @@ function backupZfsChildren(): array
  *             only at the next drift check, also while it is still empty
  *   partner   id => unit => {ok, why: skipped|failed, code: the engine's why, time} — its newest try; 2.0.2, only when there is
  *             something: left (the folders its copy there is without, "<share>/<folder>"), owners (of them => vm:<n> | app:<n>)
+ *   arrived   2.1.2: id => unit => when the newest run that brought it there began - a later try that failed takes nothing back
  *   unheld    engine 2.86.3 (state/unheld.json): what should be in the backup and no snapshot can hold —
  *             list of {reason: subvol, share, path (in the share), vms: names, key (engine 2.87: for «that's intended», ''
  *             without one), accepted (the user said so: no warning, the folder is in no backup all the same), later
@@ -1586,7 +1603,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     $f = ['history' => "$data/state/history.jsonl", 'drift' => "$data/state/drift.json", 'plan' => "$data/state/setup-plan.json",
           'held' => "$data/state/kopia-held.json", 'parts' => "$data/state/parts-held.json", 'watch' => "$data/state/kopia-watch.json", 'reach' => "$data/state/kopia-reach.json",
           'unheld' => "$data/state/unheld.json", 'results' => "$data/state/results.json", 'settings' => "$data/settings.ini", 'targets' => "$data/targets.ini",
-          'count' => "$data/state/kopia-count.json"];
+          'count' => "$data/state/kopia-count.json", 'keys' => kopiaKeysFile()];
     clearstatcache();
     $letgo = backupLetGoJournalDir($data);
     $journals = backupLetGoJournals($letgo);
@@ -1599,10 +1616,11 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     }
     $t = ['runs' => 0, 'kopia' => ['good' => [], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null,
           'storage' => '', 'level' => null],
-          'no_snaps' => [], 'new' => [], 'partner' => [], 'parts' => [], 'cleared' => null, 'unheld' => [], 'unheld_time' => null, 'archive_out' => [], 'targets' => []];
+          'no_snaps' => [], 'new' => [], 'partner' => [], 'arrived' => [], 'parts' => [], 'cleared' => null, 'unheld' => [], 'unheld_time' => null, 'archive_out' => [], 'targets' => []];
     $lastRun = 0;
     $lastStart = 0;
     $targetGood = [];
+    $stays = kopiaKeysMemory()['stays'];          // 2.1.2: Kopia's own folder, here on purpose - no copy «lacks» it
     foreach (@file($f['history'], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {      // oldest first
         $j = json_decode($line, true);
         if (!is_array($j) || !is_string($j['run'] ?? null) || ($j['result'] ?? '') === 'skipped') {
@@ -1639,6 +1657,9 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
         foreach (backupPartnerRun($j['partner'] ?? null) ?? [] as $p) {
             $left = [];             // 2.0.2: what the copy that went is without; a later try that failed changes nothing there
             foreach ($p['left'] as $x) {
+                if (in_array($x['path'], $stays, true)) {
+                    continue;
+                }
                 $left[$x['unit']]['left'][] = $x['path'];
                 if ($x['owner'] !== null) {
                     $left[$x['unit']]['owners'][$x['path']] = $x['owner'];
@@ -1647,6 +1668,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
             $was = fn (string $u): array => array_intersect_key($t['partner'][$p['id']][$u] ?? [], ['left' => 0, 'owners' => 0]);
             foreach ($p['units'] as $u) {
                 $t['partner'][$p['id']][$u['unit']] = ['ok' => true, 'why' => '', 'code' => '', 'time' => $when] + ($left[$u['unit']] ?? []);
+                $t['arrived'][$p['id']][$u['unit']] = (int) ($j['started'] ?? 0) ?: $when;
             }
             foreach (['skipped', 'failed'] as $kind) {
                 foreach ($p[$kind] as $u) {
@@ -1672,6 +1694,9 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     }
     foreach ($res['partner'] ?? [] as $id => $units) {
         foreach ($units as $u => $r) {
+            if ($r['good'] > 0 && !isset($t['arrived'][$id][$u])) {
+                $t['arrived'][$id][$u] = $r['good'];
+            }
             if (!isset($t['partner'][$id][$u])) {
                 $t['partner'][$id][$u] = ['ok' => $r['result'] === 'ok', 'why' => $r['result'] === 'ok' ? '' : $r['result'], 'code' => $r['code'], 'time' => $r['time']];
             }

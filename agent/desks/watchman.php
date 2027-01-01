@@ -3223,8 +3223,9 @@ function watchmanPartnerLook(array $paths): ?array
         'lines'   => partnerLookLines($file),
         'mtime'   => $st ? (int) $st['mtime'] : null,
         'pairs'   => $pairs,
-        // what of Kopia's keys goes to which pair (2.1.2): id => {path, stored: the old copy in the storeroom, env: the names of the template's variables}
-        'keys'    => array_column(array_map(fn ($p) => ['id' => $p['id'], 'k' => ($p['folder'] ? ['path' => $keys['stored'] ?? $keys['path'], 'stored' => $keys['stored'] !== null] : [])
+        // what of Kopia's keys goes to which pair (2.1.2): id => {paths, stored: all of them old copies in the storeroom, env: the names in the template}
+        'keys'    => array_column(array_map(fn ($p) => ['id' => $p['id'], 'k' => ($p['folder'] ? ['paths' => array_values(array_filter(array_column($p['ways'], 'path')))] : [])
+            + ($p['folder'] ? ['stored' => !array_filter($p['ways'], fn ($w) => $w['what'] === 'folder' && $w['kind'] !== 'stored')] : [])
             + ($p['env'] ? ['env' => $keys['env']] : [])], $keys['partners'] ?? []), 'k', 'id'),
         // restore tickets (stage 3): their lines, and the tickets this office gave (null: not looked at — the night)
         'ticket_lines' => partnerLookTicketLines($file),
@@ -4945,12 +4946,12 @@ function watchmanPosture(array $f, array $seen, array $prev = [], array $intende
     if ($friend) {
         // 2.1.2: among them Kopia's own keys (kopiaKeysKept()) - what goes there and how it stays here; news even after «I know, thanks»
         $keys = array_intersect_key((array) ($partner['keys'] ?? []), $friend);
-        $path = array_values(array_filter(array_column($keys, 'path')))[0] ?? null;
+        $paths = array_values(array_unique(array_merge(...array_values(array_map(fn ($k) => (array) ($k['paths'] ?? []), $keys)))));
         $env = array_values(array_unique(array_merge(...array_values(array_map(fn ($k) => (array) ($k['env'] ?? []), $keys)))));
         $add('partner_friend', ['names' => watchmanNames(array_values($friend)), 'n' => count($friend)]
-            + ($path !== null ? ['keys' => (string) $path, 'stored' => array_filter(array_column($keys, 'stored')) ? 1 : 0, 'keys_names' => watchmanNames(array_values(array_intersect_key($friend, array_filter($keys, fn ($k) => isset($k['path'])))))] : [])
+            + ($paths ? ['keys' => watchmanNames($paths), 'stored' => in_array(false, array_column($keys, 'stored'), true) ? 0 : 1, 'keys_names' => watchmanNames(array_values(array_intersect_key($friend, array_filter($keys, fn ($k) => !empty($k['paths'])))))] : [])
             + ($env ? ['env' => watchmanNames($env), 'env_names' => watchmanNames(array_values(array_intersect_key($friend, array_filter($keys, fn ($k) => !empty($k['env'])))))] : []),
-            implode(',', array_keys($friend)) . ($path !== null ? '|keys' : '') . ($env ? '|env' : ''), $lead);
+            implode('|', [implode(',', array_keys($friend)), ...array_map(fn ($x) => 'keys:' . strtr($x, '|', '/'), $paths), ...array_map(fn ($x) => "env:$x", $env)]), $lead);
     }
     // the router's clock (the network, watchnetClock()): its lines' time off their arrival — every correlation would be off with it
     $clock = is_array($seen['net']['clock'] ?? null) ? $seen['net']['clock'] : [];
@@ -4992,10 +4993,17 @@ function watchmanPostureKnown(?array $file, array $tips, ?callable $texts = null
 function watchmanPostureIsKnown(array $tip, ?array $file, ?callable $texts = null): bool
 {
     $a = $file['acks'][$tip['id']] ?? null;
-    if (!is_array($a) || ($a['sig'] ?? null) !== $tip['sig']) {
+    if (!is_array($a) || (($a['sig'] ?? null) !== $tip['sig'] && !watchmanPostureLess($tip, (string) ($a['sig'] ?? '')))) {
         return false;
     }
     return !is_string($a['text'] ?? null) || $a['text'] === ($texts ?? 'watchmanPostureText')((string) $tip['id']);
+}
+
+/** partner_friend: only less of what was thanked for (2.1.2: a way of Kopia's keys is gone, or just can't be seen) is no news; the friends are the same */
+function watchmanPostureLess(array $tip, string $sig): bool
+{
+    [$now, $was] = [explode('|', $tip['sig']), explode('|', $sig)];
+    return $tip['id'] === 'partner_friend' && $now[0] === $was[0] && !array_diff($now, $was);
 }
 
 /** What a posture tip says: a short hash of its English posture.<id>.title and .why (the page's words for it) */

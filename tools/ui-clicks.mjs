@@ -3728,38 +3728,83 @@ async function partnerCopy(browser) {
       await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t); if (c) c.scrollIntoView({ block: 'center' }); }, less);
       await shot('04-setup-partner-lacks');
       await wide('the setup');
-      // 4b. 2.1.2: Kopia's own keys go along - on the overview until «I know, thanks», in Kopia's row with the button, before Apply;
-      // and once they no longer do, what is left to do
-      const keys = { container: 'kopia', share: 'appdata', rel: 'kopia', path: 'appdata/kopia', env: [], own: false, stored: null, usb: null, past: [], known: [], partners: [{ id, name, folder: true, env: false, got: ['folder'] }] };
+      // 4b. 2.1.2: Kopia's own keys go along - on the overview until «I know, thanks», each way by itself, beside what the copy is without; in
+      // Kopia's row with the button, before Apply; and once they no longer do, first a backup, then what is left to do
+      const kc = plan.plan.containers.find((c) => c.kopia) || {};
+      if (!kc.name) fail(`${at}: the stub's plan has no Kopia container`);
+      const way = (path, kind) => ({ key: `folder|${path}`, what: 'folder', path, share: 'appdata', kind, got: true });
+      const fold = (path, kind, own = false) => ({ share: 'appdata', rel: path.slice(8), path, kind, own, since: 0 });
+      const keysOf = (ways, more = {}) => ({ container: kc.name, share: 'appdata', rel: 'kopia', path: 'appdata/kopia', env: [], own: false, stored: null, folders: ways.map((w) => fold(w.path, w.kind)), usb: null, stays: [], past: [], known: [], looked: ['appdata', 'docs'], env_sure: true,
+        partners: ways.length ? [{ id, name, ways, folder: true, env: false, sure: true }] : [], ...more });
+      const onDesk = (t) => page.evaluate((x) => [...document.querySelectorAll('#sso-desk .callout')].some((c) => c.innerText.includes(x)), t);
+      const see = (t) => page.evaluate((x) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((y) => y.innerText.includes(x)); if (c) c.scrollIntoView({ block: 'center' }); }, t);
+      const thanks = async (t) => {
+        await page.evaluate(([x, k]) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((y) => y.innerText.includes(x)); [...c.querySelectorAll('button')].find((y) => k.includes(y.textContent)).click(); }, [t, [B['notice.place_known'], B['keys.done']]]);
+        await page.waitForTimeout(300);
+        return (h.posts.filter((x) => x.action === 'backup.setup_decline').pop() || {}).data || {};
+      };
+      const now1 = way('appdata/kopia', 'now');
       const goes = say(B['keys.goes'], { path: 'appdata/kopia', share: 'appdata', names: name });
-      h.setState('backup', { ...state, partner_left: null, kopia_keys: keys });
-      const kc = plan.plan.containers.find((c) => c.kopia);
-      if (kc) keys.container = kc.name;
+      h.setState('backup', { ...state, kopia_keys: keysOf([now1]) });
       await go('backup');
       if (!(await has(goes))) fail(`${at}: the overview doesn't say «${goes}»`);
-      await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((x) => x.innerText.includes(t)); if (c) c.scrollIntoView({ block: 'center' }); }, goes);
+      if (!(await onDesk(text))) fail(`${at}: with Kopia's keys the other folder that copy is without isn't said any more`);
+      await see(goes);
       await shot('06-backup-kopia-keys');
       await wide('the overview with Kopia\'s keys');
-      await page.evaluate(([t, b]) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((x) => x.innerText.includes(t)); [...c.querySelectorAll('button')].find((x) => x.textContent === b).click(); }, [goes, B['notice.place_known']]);
-      await page.waitForTimeout(300);
-      const kept = (h.posts.filter((x) => x.action === 'backup.setup_decline').pop() || {}).data || {};
-      if (kept.key !== 'notice|kopia_keys_known' || JSON.stringify(kept.value) !== JSON.stringify([`${id}|goes`])) fail(`${at}: Kopia's keys known - sent ${JSON.stringify(kept).slice(0, 160)}`);
+      const kept = await thanks(goes);
+      if (kept.key !== 'notice|kopia_keys_known' || JSON.stringify(kept.value) !== JSON.stringify([`${id}|goes|appdata/kopia`])) fail(`${at}: Kopia's keys known - sent ${JSON.stringify(kept).slice(0, 160)}`);
       // (the partner's own row goes on saying it: the callout is what goes)
-      if (await page.evaluate((t) => [...document.querySelectorAll('#sso-desk .callout')].some((x) => x.innerText.includes(t)), goes)) fail(`${at}: Kopia's keys known, and still said`);
-      if (kc) {
-        await go('backup/setup');
-        if (!(await has(goes, 12000))) fail(`${at}: Kopia's row in the setup doesn't say «${goes}»`);
-        const made = await page.evaluate((b) => { const x = [...document.querySelectorAll('#sso-desk button')].find((y) => y.textContent === b && y.closest('.row') && y.closest('.row').querySelector('.callout')); if (x) x.scrollIntoView({ block: 'center' }); return !!x; }, B['dsw.make']);
-        if (!made) fail(`${at}: Kopia's row has no «${B['dsw.make']}»`);
-        await shot('07-setup-kopia-keys');
-        await wide('the setup with Kopia\'s keys');
-      } else fail(`${at}: the stub's plan has no Kopia container`);
-      h.setState('backup', { ...state, partner_left: null, kopia_keys: { ...keys, own: true, partners: [], past: [{ id, name, shares: ['appdata'] }] } });
+      if (await onDesk(goes)) fail(`${at}: Kopia's keys known, and still said`);
+      // a new way: said again, that one alone - and a USB disk of plain files is on the overview too
+      const aside = 'appdata/kopia.before-dataset-20270101-010203';
+      const older = say(B['keys.old'], { path: aside, share: 'appdata', names: name });
+      const stick = say(B['keys.usb'], { path: aside, share: 'appdata', names: 'Archiv' });
+      h.setState('backup', { ...state, kopia_keys: keysOf([now1, way(aside, 'old')], { known: kept.value, usb: { names: ['Archiv'], ids: ['ab12cd34'], folders: [fold(aside, 'old')], env: false, sure: true } }) });
       await go('backup');
+      if (!(await has(older)) || !(await onDesk(stick))) fail(`${at}: a new way of the keys isn't said: «${older}», «${stick}»`);
+      if (await onDesk(goes)) fail(`${at}: with the new way the one thanked for is said again`);
+      await see(older);
+      await shot('09-backup-kopia-keys-old');
+      await wide('the overview with an old folder of Kopia\'s');
+      res.tested++;
+      h.setState('backup', { ...state, kopia_keys: keysOf([now1]) });
+      await go('backup/setup');
+      if (!(await has(goes, 12000))) fail(`${at}: Kopia's row in the setup doesn't say «${goes}»`);
+      const made = await page.evaluate((t) => { const x = [...document.querySelectorAll('#sso-desk button')].find((y) => y.textContent === t && y.closest('.row') && y.closest('.row').querySelector('.callout')); if (x) x.scrollIntoView({ block: 'center' }); return x ? x.closest('.row').innerText : ''; }, B['dsw.make']);
+      if (!made) fail(`${at}: Kopia's row has no «${B['dsw.make']}»`);
+      if (made.includes(B['keys.way_button'])) fail(`${at}: Kopia's row sends to the button that stands right below`);
+      await shot('07-setup-kopia-keys');
+      await wide('the setup with Kopia\'s keys');
+      // not all looked at: no all-clear
+      h.setState('backup', { ...state, kopia_keys: keysOf([], { own: true, folders: [fold('appdata/kopia', 'now', true)], stays: ['appdata/kopia'], looked: [] }) });
+      await go('backup/setup');
+      if (!(await has(B['setup.ct_kopia_unknown'], 12000)) || (await desk()).includes(B['setup.ct_kopia'])) fail(`${at}: a pool asleep, and Kopia's row doesn't say «${B['setup.ct_kopia_unknown']}»`);
+      await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t); if (c) c.scrollIntoView({ block: 'center' }); }, B['setup.ct_kopia_unknown']);
+      await shot('10-setup-kopia-unknown');
+      await wide('the setup, not known');
+      res.tested++;
+      // advised and done: the run that went without Kopia's folder names it (partner[].left), and it is no warning any more - as the agent has it then
+      const calm = { ...run, failed: [], units: undefined, left: [{ unit: 'share:appdata', path: 'appdata/kopia', owner: null }] };
+      const done = { ...state, partner_left: null, partners: [{ ...state.partners[0], last: calm }], history: [{ ...bk.history[0], result: 'ok', warnings: 0, partner: [calm], warning_items: [] }, ...bk.history.slice(1)] };
+      const over = (ready) => keysOf([], { own: true, folders: [fold('appdata/kopia', 'now', true)], stays: ['appdata/kopia'], past: [{ ids: [id], name, shares: ['appdata'], ready, ended: now - 9000 }] });
+      h.setState('backup', { ...done, kopia_keys: over(false) });
+      await go('backup');
+      const wait = say(B['keys.wait'], { name, shares: 'appdata' });
       const past = say(B['keys.past'], { name, shares: 'appdata' });
-      if (!(await has(past))) fail(`${at}: the overview doesn't say «${past}»`);
-      await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((x) => x.innerText.includes(t)); if (c) c.scrollIntoView({ block: 'center' }); }, past);
+      if (!(await has(wait)) || (await onDesk(past))) fail(`${at}: before a backup without the keys arrived the overview doesn't say «${wait}» alone`);
+      await see(wait);
+      await shot('11-backup-kopia-keys-wait');
+      h.setState('backup', { ...done, kopia_keys: over(true) });
+      await go('backup');
+      if (!(await has(past)) || (await onDesk(wait))) fail(`${at}: the overview doesn't say «${past}» alone`);
+      const missing = B['notice.partner_left'].one.split('{list}')[0].replace('{partner}', name);
+      if (await onDesk(missing)) fail(`${at}: Kopia's folder stays here on purpose, and its partner's copy is still called incomplete`);
+      if (await page.evaluate(() => [...document.querySelectorAll('#sso-desk .chip.warn')].some((c) => c.textContent.includes('appdata/kopia')))) fail(`${at}: Kopia's folder stays here on purpose, and a chip warns about it`);
+      await see(past);
       await shot('08-backup-kopia-keys-past');
+      const gone = await thanks(past);
+      if (JSON.stringify(gone.value) !== JSON.stringify([`${id}|past|${now - 9000}`])) fail(`${at}: the old copies known - sent ${JSON.stringify(gone).slice(0, 160)}`);
       h.setState('backup', state);
       res.tested++;
       // 5. Mr. Restori: the earlier copy under the newer one, brought back by its stamp

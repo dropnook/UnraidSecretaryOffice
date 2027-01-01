@@ -1736,7 +1736,7 @@ function postureRow(x) {
   // privileged containers that are stopped and start by nothing: not part of the tip, a quiet line in it (inbox #10)
   if (x.id === 'privileged' && params.quiet) main.appendChild(el('div', 'row-detail role', T('posture.privileged.quiet', { quiet: params.quiet, n: Number(params.quiet_n) || 1 })));
   // copies to a friend with Kopia's own keys among them (2.1.2): what, and how they stay here
-  if (x.id === 'partner_friend' && params.keys) main.appendChild(el('div', 'row-detail', T(params.stored ? 'posture.partner_friend.stored' : 'posture.partner_friend.keys', { path: params.keys, names: params.keys_names || params.names })));
+  if (x.id === 'partner_friend' && params.keys) main.appendChild(el('div', 'row-detail', T(!params.stored ? 'posture.partner_friend.keys' : (Office.desks.get('cleanup') || {}).hired ? 'posture.partner_friend.stored' : 'posture.partner_friend.stored_alone', { path: params.keys, names: params.keys_names || params.names })));
   if (x.id === 'partner_friend' && params.env) main.appendChild(el('div', 'row-detail', T('posture.partner_friend.env', { env: params.env, names: params.env_names || params.names })));
   // what your exceptions call intended (1.96): named, no advice (lifted in his setup)
   if ((x.id === 'privileged' || x.id === 'public') && params.intended) main.appendChild(el('div', 'row-detail role', T('posture.intended', { names: params.intended })));

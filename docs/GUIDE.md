@@ -376,11 +376,12 @@ Two Unraid servers with the office — yours and a friend's or family member's �
   copy kept there can be the only complete one, until the newer one has got through.
 - **Kopia's own cache** (`appdata/kopia/cache`) travels with appdata and can be gigabytes, after a restore above all. He says so
   from 1 GB on. To keep it here, give the container a folder for it in a share that goes to no partner.
-- The partner can read the copies. Kopia to the partner's server is the encrypted way.
-- **Kopia's keys** (`appdata/kopia`: the storage key and the repository password) would travel with appdata, readable at the partner. Mr. Backupsy
-  says so before *Apply* and in Kopia's row in the setup. The button there makes the folder a dataset of its own; it then stays here. Empty Ms. Dustdevil's
-  storeroom afterwards: the old folder lies there until then. If a partner already had the keys, he says it once: change the storage key and the
-  repository password, and have the old copies there deleted. A password typed into Kopia's template goes along with the backup place.
+- The partner can read the copies. Kopia to the partner's server is the encrypted way. **Kopia's keys** (`appdata/kopia`: the storage key and
+  the repository password) would travel with appdata and be readable there. Mr. Backupsy says so before *Apply* and in Kopia's row in the setup.
+  The button there makes the folder a dataset of its own; it then stays here, and the backup doesn't warn about it. Empty Ms. Dustdevil's
+  storeroom afterwards: the old folder lies there until then. He also finds older folders with keys, of a Kopia you moved or removed.
+  While a pool sleeps or Docker is off he says «not known» instead of an all-clear. If a partner already had the keys, first let a backup
+  arrive there without them. Then he tells you to change both and to have the old copies deleted. A password typed into Kopia's template goes along with the backup place.
   On a new server you need both from your own notes; no backup brings them back.
 
 **Bringing it back:** Mr. Restori's *At <partner>* pulls a copy into a new dataset beside the original.

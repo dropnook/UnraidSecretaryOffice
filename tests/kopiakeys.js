@@ -1,0 +1,60 @@
+/*
+ * Kopia's own keys on Mr. Backupsy's page under node (2.1.2): what the draft sends where (keysGo()), in which words (keysLines(), keysChip()), what
+ * «Make it a dataset of its own…» takes (keysTarget()).
+ *
+ *   node tests/kopiakeys.js public/desks/backup/desk.js tests/ui/states/post/backup.setup_get.json   → one JSON line; tests/kopia-keys-tests.php looks at it
+ */
+'use strict';
+const fs = require('fs');
+
+globalThis.OFFICE_DESK_TESTS = {};
+const T = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
+const el = (tag, cls, t) => ({ tag, className: cls || '', textContent: t == null ? '' : String(t), children: [], dataset: {}, style: {}, appendChild(c) { this.children.push(c); return c; }, append(...c) { this.children.push(...c); }, setAttribute() {}, addEventListener() {} });
+const desks = new Map([['cleanup', { hired: true }]]);
+globalThis.Office = { scope: () => T, t: T, el, fmt: { size: (b) => `${b} B`, relative: (t) => `R${t}`, date: (t) => `D${t}` }, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {}, selbar: () => {},
+  has: () => true, strings: {}, store: () => null, storeJson: () => null, agent: { running: true }, config: { host: 'me' }, desks, place: (k, n) => n, keepInPlace: () => {}, sections: () => ({ places: () => [] }), dialog: () => {}, namesSome: (l) => l.join(', ') };
+(0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
+const b = OFFICE_DESK_TESTS.backup;
+const S = b.setup;
+const ID = '2ec7accd';
+const plan = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')).plan;
+const at = (path, kind = 'now', own = false) => ({ path, share: path.split('/')[0], rel: path.split('/').slice(1).join('/'), kind, own });
+const k = { container: 'Kopia', share: 'appdata', rel: 'kopia', path: 'appdata/kopia', env: [], own: false, stored: null, folders: [at('appdata/kopia')], partners: [], usb: null, stays: [], past: [], known: [], looked: ['appdata'], env_sure: true };
+const draft = (keys, ids = [ID], change = () => {}) => {
+  b.setState({ kopia_keys: keys });
+  S.plan = JSON.parse(JSON.stringify(plan));
+  S.plan.shares.find((x) => x.name === 'appdata').partner_ok = true;
+  change(S.plan);
+  b.setupDraftFromPlan();
+  S.plan.shares.forEach((sh) => b.dset(`share|${sh.name}|partner`, []));
+  b.dset('share|appdata|mode', 'snapshot');
+  b.dset('share|appdata|partner', ids);
+  return b.keysGo(S.plan);
+};
+const said = (...a) => b.keysLines(draft(...a)).map((t) => t.split(' ')[0]);
+const own = { ...k, own: true, folders: [at('appdata/kopia', 'now', true)] };
+const out = { none: said(k, []), draft: said(k), own: said(own), second: said({ ...k, folders: [...k.folders, at('appdata/kopia-old', 'old')] }), old: said(undefined),
+  stored: said({ ...own, folders: [...own.folders, at('appdata/x', 'stored')] }),
+  usb: said({ ...k, env: ['KOPIA_PASSWORD'], usb: { names: ['Stick'], ids: ['ab12cd34'], folders: [at('appdata/kopia')], env: true, sure: true } }, []) };
+desks.get('cleanup').hired = false;
+out.alone = said({ ...own, folders: [...own.folders, at('appdata/x', 'stored')] });
+S.plan = null;
+b.setState({ kopia_keys: { ...k, partners: [{ id: ID, name: 'Tower', ways: [{ key: 'folder|appdata/kopia', what: 'folder', path: 'appdata/kopia', share: 'appdata', kind: 'now', got: true }], folder: true, env: false, sure: true }] } });
+out.now = b.keysLines(b.keysGo())[0];
+out.row = b.keysLines(b.keysGo(), true)[0];
+const chip = (...a) => { const c = b.keysChip(draft(...a)); return c.textContent; };
+out.chips = [chip(k), chip(own), chip({ ...own, looked: [] }), chip({ ...own, env_sure: false }), chip({ ...own, looked: ['Filme'] })];
+// Kopia in a stack: its containers, and the stack's name
+const binds = [{ share: 'appdata', path: 'kopia', rw: true }];
+const pod = (name, project) => ({ name, image: 'x', why: 'previous', running: true, project, volumes: [], offers: [], binds });
+const only = (p, list) => { p.containers = [...p.containers.filter((c) => !(c.binds || []).some((x) => x.share === 'appdata' && String(x.path || '').split('/')[0] === 'kopia') && c.name !== 'Kopia'), ...list]; };
+draft(k, [ID], (p) => only(p, [pod('Kopia', 'backup'), pod('kopia-db', 'backup')]));
+out.stack = b.keysTarget(S.plan);
+draft(k, [ID], (p) => only(p, [pod('Kopia', '')]));
+out.alone_ct = (({ name, stack, members }) => [name, stack, members])(b.keysTarget(S.plan) || {});
+// the setup's «without …»
+const kids = (p) => { const sh = p.shares.find((x) => x.name === 'appdata'); sh.children = ['cache/appdata/kopia', 'cache/appdata/web']; delete sh.partner_left; };
+const left = () => b.unitLeft('share:appdata', [ID], S.plan).map((c) => c.folder).sort();
+draft(own, [ID], kids); out.left = left();
+draft({ ...own, stays: ['appdata/kopia'] }, [ID], kids); out.left_stays = left();
+console.log(JSON.stringify(out));
