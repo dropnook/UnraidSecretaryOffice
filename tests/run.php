@@ -54146,6 +54146,22 @@ function testRestoreDrill(): void
     same('drill VM disk: a backing name it won\'t follow («..») — failed with its own words, never «?» as the file', ['failed', 'vm_chain_unreadable', false],
         [$r['state'], $r['code'], isset($r['params']['file'])]);
     same('drill VM disk: not in the snapshot — failed', ['failed', 'vm_disk_missing'], array_values(array_intersect_key($disk('/mnt/maple/domains/Gone/x.img'), ['state' => 1, 'code' => 1])));
+    // K26: deleted with its dataset and its snapshots - nothing to practise on; anything less stays red
+    $gone = function (string $name, string $snapshot, mixed $states, array $asleep = [], array $more = []) use ($ctx): array {
+        $GLOBALS['rs']['vm_states'] = $states;
+        $env = ['ctx' => ['asleep' => $asleep] + $more + $ctx];
+        $r = drillDoVmDisk(['name' => $name, 'source' => "/mnt/maple/domains/$name/x.img", 'snapshot' => $snapshot, 'run' => '20261101-0300', 'target' => 'hdc', 'bytes' => null], $env);
+        unset($GLOBALS['rs']['vm_states']);
+        return [$r['state'], $r['code']];
+    };
+    $own = 'maple/domains/Tom@uso-backup-20261101-0300';
+    same('drill VM disk: the VM deleted and its snapshot with it - «deleted, nothing to practise»; the VM still there without its snapshot - red; the snapshot there without the disk - red; the VM service silent - red, never «deleted»',
+        [['not_checked', 'vm_gone'], ['failed', 'vm_disk_missing'], ['failed', 'vm_disk_missing'], ['failed', 'vm_disk_missing']],
+        [$gone('Tom', $own, ['Win' => 'running']), $gone('Tom', $own, ['Tom' => 'shut off']), $gone('Tom', 'maple/domains@uso-backup-20261101-0300', []), $gone('Tom', $own, null)]);
+    same('a snapshot a package names: there, gone; asleep, a pool that isn\'t here or didn\'t answer - not known', [true, false, null, null, null, null],
+        [rsSnapStill('maple/domains@uso-backup-20261101-0300', $ctx), rsSnapStill($own, $ctx), rsSnapStill($own, ['asleep' => ['maple' => true]] + $ctx), rsSnapStill('oak/domains@x', $ctx), rsSnapStill($own, ['zfs' => []] + $ctx), rsSnapStill($own, ['snaps' => []] + $ctx)]);
+    same('drill follow-up: a VM deleted with its snapshots is not tried first again', 0, drillFollowUp([['do' => 'vmdisk', 'kind' => 'vm', 'id' => 'Tom', 'name' => 'Tom', 'target' => 'hdc']],
+        ['items' => [['kind' => 'vmdisk', 'of' => 'vm', 'id' => 'Tom', 'what' => 'hdc', 'copy' => 'snapshot', 'result' => 'not_checked', 'code' => 'vm_gone']]])[1]);
     same('drill VM disk: all zero — a warning, not a failure', ['warning', 'vm_disk_empty'], array_values(array_intersect_key($disk('/mnt/maple/domains/Empty/vdisk1.img'), ['state' => 1, 'code' => 1])));
     same('drill VM disk: another size than the manifest — a warning', ['warning', 'vm_disk_size'], array_values(array_intersect_key($disk('/mnt/maple/domains/Win/vdisk2.S1qcow2', 12345), ['state' => 1, 'code' => 1])));
     same('drill VM disk: no snapshot of the run — not checked', 'not_checked', drillDoVmDisk(['source' => '/mnt/maple/domains/Win/x', 'snapshot' => '', 'run' => '20261101-0300', 'target' => 'hdc', 'bytes' => null], $env)['state']);
@@ -54788,6 +54804,18 @@ function testRestoreDrill(): void
         $r['params']['verify'] ?? null, $r['params']['compared'] ?? null]);
     same('drill Kopia step: its temporary folder in the container written down before it is made', ['kopia_tmp', "/tmp/uso-drill-{$kj['id']}"],
         [$kj['made'][0]['kind'] ?? null, $kj['made'][0]['name'] ?? null]);
+    // K26: nothing of it in Kopia - a VM or share deleted here is nothing to practise, one that is there stays as it was
+    file_put_contents("$tmp/kopia/list.json", '[]');
+    $gone = function (string $kind, string $name, ?array $vms) use ($kj, $kenv): array {
+        $kj['steps'][0] = ['kind' => $kind, 'id' => $name, 'name' => $name] + $kj['steps'][0];
+        $env = ['vm_states' => $vms] + $kenv;
+        $r = drillDoKopia($kj, 0, $env);
+        return [$r['state'], $r['code']];
+    };
+    $none = drillKopiaNoneWhole([]);
+    $none = [$none['state'], $none['code']];
+    same('drill Kopia step: nothing in Kopia - a deleted VM «deleted»; a VM still there, the VM service silent: as before', [['not_checked', 'vm_gone'], $none, $none],
+        [$gone('vm', 'Tom', ['Win' => 'running']), $gone('vm', 'Tom', ['Tom' => 'shut off']), $gone('vm', 'Tom', null)]);
     $noKopia = ['kopia' => null] + $kenv;
     same('drill Kopia step: Kopia not reachable — not checked, never failed', 'not_checked', drillDoKopia($kj, 0, $noKopia)['state']);
 
@@ -55102,7 +55130,7 @@ JS);
     // his restore's notes taken as codes, his stops, and the codes chosen by a condition
     $codes = ['verify_ok', 'play_failed', 'play_errors', 'verify_empty', 'verify_differs', 'verify_unread', 'verify_none', 'deadline', 'stopped', 'array_stopping', 'budget',
               'vm_disk_size', 'vm_chain_ok', 'vm_disk_empty', 'vm_disk_missing', 'vm_chain_outside', 'kopia_none', 'kopia_incomplete', 'kopia_old', 'kopia_sample_failed',
-              'extensions_missing', 'db_missing_in_dump', 'dump_old', 'sqlite_ok', 'sqlite_foreign', 'kopia_ok', 'package_ok'];
+              'vm_gone', 'share_gone', 'extensions_missing', 'db_missing_in_dump', 'dump_old', 'sqlite_ok', 'sqlite_foreign', 'kopia_ok', 'package_ok'];
     foreach ($m as $x) {
         foreach (array_slice($x, 1) as $c) {
             if ($c !== '' && !in_array($c, DRILL_RESULTS, true)) {

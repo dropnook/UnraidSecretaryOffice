@@ -1932,6 +1932,28 @@ function rsVmStates(): ?array
 }
 
 /**
+ * Is a snapshot a package names (the engine's: `<dataset>@<name>`, on btrfs the folder of its run) still there, by the lists of this
+ * look? null: can't be told - its pool sleeps, isn't here or didn't answer. Nothing woken, no snapshot looked into.
+ */
+function rsSnapStill(string $snapshot, array $ctx): ?bool
+{
+    if (preg_match('#^(([^/@]+)(?:/[^@]*)?)@([^@]+)$#D', $snapshot, $m)) {
+        $of = fn (string $name): bool => $name === $m[2] || str_starts_with($name, "$m[2]/");
+        // a pool without a single snapshot in the list is a list that didn't come, never «all gone»
+        if (!array_filter($ctx['zfs'] ?? [], fn ($ds) => $of((string) $ds)) || !array_filter(array_keys(array_filter($ctx['snaps'] ?? [])), fn ($ds) => $of((string) $ds)) || ($ctx['fs'][$m[2]] ?? '') !== 'zfs' || baseAsleep($m[2], $ctx['asleep'] ?? [])) {
+            return null;
+        }
+        return in_array($m[3], array_column($ctx['snaps'][$m[1]] ?? [], 'name'), true);
+    }
+    $mnt = $ctx['mnt'] ?? '/mnt';
+    if (!preg_match('#^' . preg_quote($mnt, '#') . '/([^/]+)/[^/]+/[^/]+$#D', $snapshot, $m) || ($ctx['fs'][$m[1]] ?? '') !== 'btrfs' || baseAsleep($m[1], $ctx['asleep'] ?? [])) {
+        return null;
+    }
+    clearstatcache(true, $snapshot);
+    return is_dir($snapshot);
+}
+
+/**
  * The folders of an app as restore units: the first folder below a share that one of its
  * containers binds (appdata/<app>, a photo folder in another share …), and a whole share bound as
  * it is (drop's data, a media library) — that one comes back as a whole or by chosen folders at its top.
@@ -5030,7 +5052,7 @@ function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, 
 function rsPlanVm(array $r, string $stamp): array
 {
     $id = textField($r, 'vm');
-    [, , $place] = rsPlanPlace();
+    [, $ctx, $place] = rsPlanPlace();
     $list = $place['found'] ? rsPackages($place['base'], true)['vms'] : [];
     $vm = array_values(array_filter($list, fn ($p) => $p['id'] === $id))[0] ?? null;
     if (!$vm) {
@@ -5090,9 +5112,14 @@ function rsPlanVm(array $r, string $stamp): array
     }
     $plan['steps'] = $steps;
     $plan['target']['vm_state'] = $now;
-    $disks = array_map(fn ($d) => $d['snapshot'] !== '' ? "{$d['source']} ({$d['snapshot']})" : $d['source'], $pkg['disks']);
+    // a snapshot that is gone (the VM deleted with its dataset, the retention past it) is never named as where a disk comes from (K26)
+    $lost = array_filter($pkg['disks'], fn ($d) => $d['snapshot'] !== '' && rsSnapStill($d['snapshot'], $ctx) === false);
+    $disks = array_map(fn ($d, $i) => $d['snapshot'] !== '' && !isset($lost[$i]) ? "{$d['source']} ({$d['snapshot']})" : $d['source'], $pkg['disks'], array_keys($pkg['disks']));
     if ($disks) {
         $plan['after'][] = ['key' => 'after.vm_disks', 'params' => ['list' => implode(', ', $disks)]];
+    }
+    if ($lost) {
+        $plan['after'][] = ['key' => 'after.vm_disks_gone', 'params' => ['list' => implode(', ', array_column($lost, 'source')), 'n' => count($lost)]];
     }
     $plan['after'][] = ['key' => 'after.vm_start', 'params' => ['name' => $vm['name']]];
     if ($pkg['hostdev']) {

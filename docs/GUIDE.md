@@ -267,6 +267,8 @@ The drill proves that what Mr. Backupsy keeps really comes back.
 - What it left unchecked comes first next time.
 - It doesn't check copies on a USB disk or another extra target, nor those at a partner; the section names yours. Whether they
   come back shows only a restore: bring something small back from there now and then.
+- A VM or share you deleted together with its snapshots counts as deleted, nothing to practise. If only the snapshot is
+  missing and the VM is still there, it stays a failure.
 - The package of an app that is gone is named. *Into the storeroom* on Mr. Backupsy's page puts it away.
 
 <a name="restore-drill"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-drill-dark.png"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-drill-light.png" alt="Mr. Restori: the drill passed — the level per app, the databases played back"></picture></a>

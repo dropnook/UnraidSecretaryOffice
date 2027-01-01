@@ -727,7 +727,8 @@ function drillFollowUp(array $steps, ?array $cert): array
     $want = [];
     foreach ((array) ($cert['items'] ?? []) as $it) {
         // an app that is gone (app_gone): another try changes nothing - its package waits for the storeroom, not for a drill
-        if (is_array($it) && ($it['result'] ?? '') === 'not_checked' && ($it['code'] ?? '') !== 'app_gone') {
+        // … nor a VM or share deleted with its snapshots
+        if (is_array($it) && ($it['result'] ?? '') === 'not_checked' && !in_array($it['code'] ?? '', ['app_gone', 'vm_gone', 'share_gone'], true)) {
             $want[drillStepKey((string) ($it['kind'] ?? ''), (string) ($it['of'] ?? ''), (string) ($it['id'] ?? ''), (string) ($it['what'] ?? ''),
                 ($it['kind'] ?? '') === 'dump' && ($it['copy'] ?? '') === 'kopia')] = true;
         }
@@ -1611,6 +1612,15 @@ function drillGoneApps(array &$env): array
     return $env['gone'];
 }
 
+/** Is this VM gone from the server? Only when the VM service answered and doesn't list it; asked once per drill */
+function drillVmDeleted(string $name, array &$env): bool
+{
+    if (!array_key_exists('vm_states', $env)) {
+        $env['vm_states'] = array_key_exists('vm_states', $GLOBALS['rs'] ?? []) ? $GLOBALS['rs']['vm_states'] : rsVmStates();
+    }
+    return $name !== '' && is_array($env['vm_states']) && !isset($env['vm_states'][$name]);
+}
+
 /** The throwaway of the dump's image made, the dump played and checked in it — and the throwaway gone again */
 function drillDumpThrowaway(array &$j, int $i, array &$env, array $s, array $pre, string $file, int $isize, array $out): array
 {
@@ -2397,6 +2407,11 @@ function drillDoVmDisk(array $s, array &$env): array
         return ['state' => 'asleep', 'code' => 'asleep'] + $out;
     }
     if ($l['state'] !== 'found') {
+        // K26: the VM deleted, and the run's snapshot gone with it - nothing there to practise on, and nothing wrong. One without
+        // the other stays red: the snapshot missing under a VM that is there, a snapshot without the disk
+        if (rsSnapStill((string) $s['snapshot'], $env['ctx']) === false && drillVmDeleted((string) ($s['name'] ?? ''), $env)) {
+            return ['state' => 'not_checked', 'code' => 'vm_gone'] + $out;
+        }
         return ['state' => 'failed', 'code' => 'vm_disk_missing', 'params' => $out['params'] + ['file' => $s['source']]] + $out;
     }
     $file = $l['path'];
@@ -2617,7 +2632,13 @@ function drillDoKopia(array &$j, int $i, array &$env): array
     $snaps = drillKopiaParse($json);
     $complete = array_values(array_filter($snaps, fn ($x) => $x['incomplete'] === ''));
     if (!$complete) {
-        return drillKopiaNoneWhole($snaps) + $out;
+        // K26: deleted here and nothing of it in Kopia either (a first upload under way is no «nothing»)
+        $gone = $snaps ? null : match ($s['kind']) {
+            'vm'    => drillVmDeleted((string) $s['name'], $env) ? 'vm_gone' : null,
+            'share' => officeShareExists((string) $s['name']) ? null : 'share_gone',
+            default => null,
+        };
+        return ($gone !== null ? ['state' => 'not_checked', 'code' => $gone] : drillKopiaNoneWhole($snaps)) + $out;
     }
     $newest = $complete[0];
     $results = [];
