@@ -1220,8 +1220,16 @@ async function dialogStack(browser, harness) {
       open: !document.querySelector('#sso-dialog-backdrop').hidden, modal: document.querySelector('#sso-dialog-backdrop').classList.contains('modal'),
       title: document.querySelector('#sso-dialog-title').textContent, focus: !!(document.activeElement && document.activeElement.matches('.dialog .uso-stack-field')) }));
     const inner = () => page.evaluate(() => { Office.dialog({ title: 'inner', body: 'over the outer one', buttons: [{ text: 'Cancel' }] }); });
+    // a click outside counts only half a second after the dialog came up: before that it may be the second half of the double click that opened it
+    const outside = async () => {
+      await page.mouse.click(5, 890);
+      const still = await look();
+      if (still.title !== 'inner' || !still.open) fail(`a click outside right after the inner dialog came up closed it (${JSON.stringify(still)})`);
+      await page.waitForTimeout(600);
+      await page.mouse.click(5, 890);
+    };
     for (const [how, end] of [['Escape', () => page.keyboard.press('Escape')], ['its «Cancel»', () => page.click('#sso-dialog-foot .btn')],
-      ['a click outside', () => page.mouse.click(5, 890)]]) {
+      ['a click outside', outside]]) {
       await name.focus();
       await inner();
       await page.waitForTimeout(150);
