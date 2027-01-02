@@ -5458,11 +5458,11 @@ async function opDoctor(browser) {
       await fits('after');
       await shot('11-danach');
       await open(state('op-after-broken'));
-      is(await has('op.bad', { name: D2 }) && await has('op.bad_runs', { examine: w['exam.now'] }) && !await has('op.broken') && await has('case.table_gone', { name: 'disk2' }), 'broken off, and the array runs: what to do now is missing, or the array is not to be started');
+      is(await has('op.bad', { name: D2 }) && await has('op.bad_runs', { examine: w['exam.now'] }) && !await has('op.broken') && await has('case.table_gone', { name: 'disk2' }) && await has('board.exam_ask') && !await has('board.back_op') && await has('bubble.table_exam'), 'broken off, and the array runs: what to do now is missing, or the array is not to be started');
       await fits('after, broken off');
       await shot('12-danach-abgebrochen');
       const after = state('op-after-broken');
-      after.file.disks.forEach((x) => { x.state = 'ok'; });
+      after.file.disks.forEach((x) => { x.state = 'ok'; x.todo = null; });
       await open(after);
       is(await has('op.bad_runs', { examine: w['exam.now'] }) && !await has('op.none'), 'broken off, the record from before knows of nothing: that nobody needs an operation is claimed');
       after.file.disks.forEach((x) => { x.at = after.op.ops[0].at + 60; });

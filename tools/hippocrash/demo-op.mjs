@@ -49,6 +49,10 @@ const back = () => {
   const calm = JSON.parse(fs.readFileSync(path.join(demo, 'hippocrash.json'), 'utf8')).patients.find((p) => p.name === 'disk2');
   return { ...home, tally: { ...home.tally, bad: 0 }, patients: home.patients.map((p) => (p.name === 'disk2' ? calm : p)), file: { ...home.file, disks: home.file.disks.map((d) => (d.name === 'disk2' ? { ...d, state: 'ok', todo: null } : d)) } };
 };
+/** … broken off: what the record knows is from before it, so the examination comes before everything else (hippoOpOpen(), hippoFileBoard()) */
+const open = () => ({ ...home,
+  patients: home.patients.map((p) => (p.name !== 'disk2' ? p : { ...p, cases: p.cases.map((c) => ({ ...c, board: { ...c.board, parts: [['@stay', 'n'], ['@format', 'n'], ['@exam_ask', 's'], ['@sheet', 's'], ['@diag_too', 's'], ['@copy', 's']] } })) })),
+  file: { ...home.file, disks: home.file.disks.map((d) => (d.name === 'disk2' ? { ...d, todo: 'examine' } : d)) } });
 const ill = { disk2: { state: 'other', now: foreign(d2.size) }, downloads: { state: 'gone', now: '', parts: 0 } };
 
 const out = {
@@ -69,7 +73,7 @@ const out = {
   'op-broken': state({ disks: disks({ disk2: ill.disk2 }), ops: [op({ phase: 'writing', end: null, broken: true, undo: 'nothing', ...bad })] }),
   // the array runs again: what he did stands on his page, what is still to be done, and that it can't be taken back any more
   'op-after': { ...back(), op: { auto: false, ops: [op({ undo: 'started', steps: [{ do: 'files' }, { do: 'examine' }, { do: 'parity' }] }), op({ op: '20261220-101500-77aa', at: NOW - 9e5, name: 'downloads', id: home.file.disks.find((d) => d.name === 'downloads').id, last: true, holds: true, over: true, steps: [], undo: 'started', files: [] })], away: [], saves: [] } },
-  'op-after-broken': { ...home, op: { auto: true, ops: [op({ phase: 'writing', end: null, broken: true, undo: 'started', ...bad })], away: [], saves: [] } },
+  'op-after-broken': { ...open(), op: { auto: true, ops: [op({ phase: 'writing', end: null, broken: true, undo: 'started', ...bad })], away: [], saves: [] } },
 };
 for (const [name, s] of Object.entries(out)) fs.writeFileSync(path.join(demo, `hippocrash-${name}.json`), `${JSON.stringify(s)}\n`);
 console.log(Object.keys(out).join(' '));
