@@ -176,6 +176,11 @@
 .notice.update span{flex:1 1 240px}
 .notice a{color:inherit; font-weight:600}
 .notice strong{font-weight:650}
+/* the array stopped, and a desk has a word about that first (core.js stillLines()): in bold, with the way there, above everything else */
+.notice .still-first{display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin:2px 0 6px; font-size:14px}
+.notice .still-first strong{flex:0 1 auto; min-width:0}
+.notice .still-first ~ strong{font-weight:inherit}
+.notice a.btn{color:var(--on-fill)}
 &.in-unraid .notice{margin:12px 0 0}
 
 /* ---------------------------------------------------------------- buttons */

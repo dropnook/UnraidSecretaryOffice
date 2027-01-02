@@ -211,7 +211,7 @@ function hippoFacts(array $paths, array $memory, array $before, int $now): array
     $named = array_combine($names, $disks);
     $kernel = array_filter(array_map(fn (array $d): ?array => hippoKernel(basename((string) $d['device']), (string) ($paths['block'] ?? '')), hippoFileDisks($named)));
     return [['now' => $now, 'phase' => $phase, 'ready' => $ready, 'paths' => $paths, 'disks' => $named, 'free' => $free, 'kernel' => $kernel, 'boot' => hippoBoot(), 'tests' => hippoTests(), 'why' => hippoWhyKept(), 'why_start' => hippoWhyStart($var), 'why_runs' => !empty(hippoExamRuns()['why']),
-             'file' => hippoFileNow(hippoFile(), $named, $now, (string) ($paths['block'] ?? '')), 'building' => $building, 'parity' => waParity($disks, $building), 'look' => $look,
+             'examined' => hippoFile()['at'] ?? null, 'file' => hippoFileNow(hippoFile(), $named, $now, (string) ($paths['block'] ?? '')), 'building' => $building, 'parity' => waParity($disks, $building), 'look' => $look,
              'gone' => $gone, 'fresh' => $ready ? array_map('strval', array_keys($byId('fresh'))) : [], 'found' => $byId('found'), 'away' => $ready ? hippoGoneDevices($disks, (string) ($paths['block'] ?? '')) : [],
              'known' => hippoKnown($own['known'], $known['known'] ?? []), 'check' => hippoCheck($var, $building), 'first' => ($known ?? $own)['first'] ?? [], 'shut' => $own['first'] ?? [], 'pools' => $pools, 'kept' => $kept, 'ids' => array_filter((array) ($memory['ids'] ?? []), 'is_string'), 'smart' => $smart, 'counts' => $memory['counts'], 'before' => $before], $memory];
 }

@@ -13,8 +13,8 @@ const HIPPO_SAYS = [
     'board.back_op' => 'operate', 'op.to' => 'operate', 'op.go' => 'operate', 'file.todo.operate' => 'operate', 'sheet.op' => 'operate', 'op.next.first' => 'this-first',
     'board.back' => 'sheet', 'op.by_sheet' => 'sheet', 'file.todo.sheet' => 'sheet',
     'board.ask' => 'forum', 'op.by_forum' => 'forum', 'file.todo.forum' => 'forum', 'op.next.ask' => 'forum', 'op.next.ask_own' => 'forum-unless-mine', 'op.next.new' => 'forum', 'sheet.ask' => 'forum',
-    'op.next.start' => 'start', 'op.next.pools' => 'never-format', 'op.next.absent' => 'connect-first', 'op.next.swapped' => 'would-overwrite', 'op.next.swapped_pool' => 'would-overwrite', 'op.next.empties' => 'this-is-what-it-does', 'op.next.emulated' => 'this-is-what-it-does', 'op.next.rebuilds' => 'this-is-what-it-does', 'op.next.wanted' => 'start-if-meant', 'op.next.main' => 'read-main-first', 'op.next.later' => 'no-restart', 'op.undone_later' => 'no-restart', 'op.next.unknown' => 'ask-first', 'op.next.else_parity' => 'start-without-it', 'op.next.else_meant' => 'start-if-replaced', 'op.next.else_files' => 'read-on-main', 'op.next.else_read' => 'read-on-main', 'op.next.else_stuck' => 'forum-when-stuck', 'board.lag_stuck' => 'forum-when-stuck', 'op.silent' => 'no-start', 'still_look' => 'nobody-looked', 'op.next.missing' => 'no-start', 'op.next.wait' => 'no-start', 'bubble.table_works' => 'no-start', 'still_works' => 'no-start', 'op.wait_long' => 'diagnostics-then-restart', 'op.next.unsure' => 'you-decide', 'op.next.start_none' => 'start-with-care', 'still_waits' => 'not-yet', 'still_unsure' => 'read-first',
-    'op.next.files' => 'open-files', 'op.next.examine' => 'examine', 'op.next.parity' => 'parity', 'board.exam_more' => 'examine', 'board.exam_first' => 'examine', 'board.exam_ask' => 'examine-first', 'op.bad_runs' => 'examine-first', 'file.todo.examine' => 'examine-first', 'bubble.table_exam' => 'examine-first',
+    'op.next.start' => 'start', 'op.next.pools' => 'never-format', 'op.next.absent' => 'connect-first', 'op.next.swapped' => 'would-overwrite', 'op.next.swapped_pool' => 'would-overwrite', 'op.next.empties' => 'this-is-what-it-does', 'op.next.emulated' => 'this-is-what-it-does', 'op.next.rebuilds' => 'this-is-what-it-does', 'op.next.wanted' => 'start-if-meant', 'op.next.main' => 'read-main-first', 'op.next.later' => 'no-restart', 'op.undone_later' => 'no-restart', 'op.next.unknown' => 'ask-first', 'op.next.else_parity' => 'start-without-it', 'op.next.else_meant' => 'start-if-replaced', 'op.next.else_files' => 'read-on-main', 'op.next.else_read' => 'read-on-main', 'op.next.else_stuck' => 'forum-when-stuck', 'board.lag_stuck' => 'forum-when-stuck', 'op.silent' => 'no-start', 'still_look' => 'nobody-looked', 'op.next.missing' => 'no-start', 'op.next.wait' => 'no-start', 'op.next.settle' => 'no-start', 'bubble.table_works' => 'no-start', 'still_works' => 'no-start', 'op.wait_long' => 'diagnostics-then-restart', 'op.next.unsure' => 'you-decide', 'op.next.start_none' => 'start-with-care', 'still_waits' => 'not-yet', 'still_unsure' => 'read-first',
+    'op.next.files' => 'open-files', 'op.next.examine' => 'examine', 'op.next.parity' => 'parity', 'op.next.parity_runs' => 'let-it-run', 'board.exam_more' => 'examine', 'board.exam_first' => 'examine', 'board.exam_ask' => 'examine-first', 'op.bad_runs' => 'examine-first', 'file.todo.examine' => 'examine-first', 'bubble.table_exam' => 'examine-first',
     'file.todo.wait' => 'wait', 'op.no.placed' => 'wait', 'op.broken' => 'look-again', 'op.half' => 'again-or-undo', 'op.undo_half' => 'forum', 'op.astray_do' => 'forum', 'op.broken_undo' => 'look-again', 'op.look_first' => 'look', 'op.next.look' => 'look', 'file.mine' => 'that-was-me', 'op.copy' => 'no-hurry',
     'bubble.table_case' => 'can-help', 'bubble.table_ready' => 'can-help', 'bubble.table_cant' => 'cannot-help', 'bubble.table' => 'nobody', 'op.none' => 'none-needed', 'bubble.ok' => 'nobody',
 ];
@@ -29,7 +29,7 @@ const HIPPO_NEVER = [['restart', 'no-restart'], ['start', 'no-start'], ['start',
                      ['none-needed', 'this-first'], ['none-needed', 'forum'], ['none-needed', 'sheet'], ['none-needed', 'no-start'], ['none-needed', 'you-decide'], ['none-needed', 'look-again'], ['none-needed', 'examine-first']];
 /** His sentences that advise nothing about a table, or hold on any day. Ends in a dot: all below it */
 const HIPPO_QUIET = [
-    'board.leave', 'board.stake', 'board.step', 'board.diag', 'board.forum', 'board.more', 'board.above', 'board.to_sheet', 'board.format', 'board.safe_op', 'board.sheet', 'board.head', 'board.head_only', 'board.head_calm', 'board.diag_too', 'board.copy', 'board.reads', 'board.wear', 'board.crc', 'board.table_changed', 'board.table_less',
+    'board.hope', 'op.take', 'board.leave', 'board.stake', 'board.step', 'board.diag', 'board.forum', 'board.more', 'board.above', 'board.to_sheet', 'board.format', 'board.safe_op', 'board.sheet', 'board.head', 'board.head_only', 'board.head_calm', 'board.diag_too', 'board.copy', 'board.reads', 'board.wear', 'board.crc', 'board.table_changed', 'board.table_less',
     'op.title', 'op.what', 'op.helps', 'op.helps_gone', 'op.helps_other', 'op.helps_files', 'op.not', 'op.not_format', 'op.not_files', 'op.not_pool', 'op.none_seen', 'op.none_at', 'op.none_yet', 'op.state.', 'op.no.', 'op.no_undo.', 'op.line.', 'op.look', 'op.again', 'op.look_text', 'op.at', 'op.fine', 'op.auto', 'op.rest', 'op.found', 'op.away', 'op.luks',
     'op.today', 'op.today_none', 'op.now_other', 'op.now_torn', 'op.good', 'op.good_is', 'op.exact', 'op.writes', 'op.bytes_start', 'op.bytes_both', 'op.saves', 'op.saves_text', 'op.failed', 'op.failed_undo', 'op.past', 'op.back', 'op.next_title', 'op.tail', 'op.astray', 'op.bad', 'op.undone', 'op.files', 'op.left', 'op.undo', 'op.no_log',
     'op.step.', 'op.wait', 'bubble.table_wait', 'bubble.table_silent', 'bubble.table_looks', 'still_looks', 'board.main', 'file.todo.again', 'bubble.aged', 'bubble.back', 'bubble.look', 'bubble.wait', 'bubble.unseen', 'bubble.new', 'bubble.crc', 'bubble.table_stopped',
@@ -137,11 +137,18 @@ const HIPPO_START = [
         'es' => 'Ahora mismo no recibo respuesta. No inicies todavía el array.',
     ],
     'still_look' => [
-        'en' => 'Dr. Hippocrash hasn\'t looked at your disks since the array was stopped.',
-        'de' => 'Dr. Hippocrash hat deine Disks seit dem Stoppen noch nicht angeschaut.',
-        'it' => 'Dr. Hippocrash non ha ancora guardato i tuoi dischi da quando l\'array è fermo.',
-        'fr' => 'Dr. Hippocrash n\'a pas encore regardé tes disques depuis l\'arrêt de l\'array.',
-        'es' => 'Dr. Hippocrash aún no ha mirado tus discos desde que se detuvo el array.',
+        'en' => 'Was a disk out for a while, or has somebody worked on one? Let Dr. Hippocrash look first.',
+        'de' => 'War eine Disk kurz draussen, oder hat jemand an ihr gearbeitet? Lass zuerst Dr. Hippocrash schauen.',
+        'it' => 'Un disco è stato fuori per un po\', o qualcuno ci ha lavorato? Fai guardare prima Dr. Hippocrash.',
+        'fr' => 'Un disque a-t-il été sorti un moment, ou quelqu\'un a-t-il travaillé dessus ? Laisse d\'abord regarder Dr. Hippocrash.',
+        'es' => '¿Ha estado fuera un disco, o alguien ha trabajado en él? Deja que Dr. Hippocrash mire primero.',
+    ],
+    'op.next.settle' => [
+        'en' => 'One moment, Unraid is reading the disk anew. Don\'t start the array yet.',
+        'de' => 'Einen Moment, Unraid liest die Disk neu ein. Starte das Array noch nicht.',
+        'it' => 'Un momento, Unraid sta rileggendo il disco. Non avviare ancora l\'array.',
+        'fr' => 'Un instant, Unraid relit le disque. Ne démarre pas encore l\'array.',
+        'es' => 'Un momento, Unraid está leyendo el disco de nuevo. No inicies todavía el array.',
     ],
     'op.next.else_parity' => [
         'en' => 'If it is broken or left out on purpose, you can start on ⟦Main⟧ all the same: parity stands in for it.',

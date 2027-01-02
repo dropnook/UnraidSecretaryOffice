@@ -77,8 +77,7 @@ function agentInfo(): array
         require_once __DIR__ . '/hippocrash-stopped.php';
         $s = officeHippoStopped($info);
         if ($s !== null) {
-            $state = officeHippoStoppedNotice($s);
-            $info['still'][] = ['desk' => 'hippocrash', 'page' => 'table'] + ($state === null ? [] : ['state' => $state]);
+            $info['still'][] = officeHippoStoppedLine($s);
         }
     }
     return $info;

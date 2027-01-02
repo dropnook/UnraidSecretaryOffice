@@ -29,9 +29,10 @@ final class HippoOpBench
     public function __construct(string $name, string $label = 'mbr', array $over = [], ?callable $running = null, private bool $full = false)              // full: the partition reaches to the disk's end
     {
         $this->b = $b = new HippoBench(hardeningTmp($name));
-        foreach (['hippoOpDir', 'hippoOpLog', 'hippoOpLogCopy', 'hippoOpShell', 'hippoOpTell', 'hippoOpNext', 'hippoOpCopied', 'hippoOpFlash'] as $k) {
+        foreach (['hippoOpDir', 'hippoOpLog', 'hippoOpLogCopy', 'hippoOpShell', 'hippoOpTell', 'hippoOpNext', 'hippoOpCopied', 'hippoOpFlash', 'hippoOpSettle'] as $k) {
             $this->kept[$k] = $GLOBALS[$k] ?? null;
         }
+        $GLOBALS['hippoOpSettle'] = 0;          // Unraid has long read the disk anew (testHippoOpSettles)
         $t = $b->tmp;
         $this->room = "$t/room";
         foreach (['room/boot', 'room/tmp', 'proc/self', 'sys/module', 'ram'] as $d) {

@@ -864,6 +864,7 @@ Office.setAgent = function setAgent(info) {
     notice.className = 'notice info night';
     notice.dataset.kind = 'agent';
     const text = el('span');
+    stillLines(text, true);
     text.append(el('strong', '', t('agent.array_stopped_title')), ' ', nightText(night));
     stillLines(text);
     notice.append(Office.deskIcon('watchman'), text);
@@ -877,8 +878,9 @@ Office.setAgent = function setAgent(info) {
     notice.className = 'notice';
     notice.dataset.kind = 'agent';
     const appdata = !stopped && Office.agent.no_data.appdata;     // appdata itself is gone: he never makes a share
+    if (stopped) stillLines(notice, true);
     notice.append(el('strong', '', t(stopped ? 'agent.array_stopped_title' : appdata ? 'agent.no_appdata_title' : 'agent.no_data_title')), ' ',
-      stopped ? t('agent.array_stopped_text', { dir: Office.agent.no_data.dir })
+      stopped ? (stillItems().some((k) => k.stop) ? '' : t('agent.array_stopped_text', { dir: Office.agent.no_data.dir }))
         : appdata ? t('agent.no_appdata_text', { dir: Office.agent.no_data.dir, appdata })
           : t('agent.no_data_text', { dir: Office.agent.no_data.dir }));
     if (stopped) stillLines(notice);
@@ -1005,24 +1007,28 @@ function updateNotice() {
  * `…_title`, `…_text`, `…_yes`), then `<desk>.<action>`; the answer brings the messenger's info anew, and with it this notice.
  * `page: '<sub>'` — the desk has a page that lives without the data folder (Dr. Hippocrash's operating table): a link to it,
  * `<desk>.still_open`, and the router lets that desk open (Office.stillOpen()).
+ * `first: true` — what it says comes before everything else, in bold (a disk may be at stake) · `stop: true` — it speaks
+ * against starting the array: then nothing beside it says what comes back once the array runs.
  */
 Office.stillOpen = (id) => {
   const k = !Office.agent.running && Office.agent.no_data && Array.isArray(Office.agent.still) ? Office.agent.still.find((x) => x && x.desk === id && typeof x.page === 'string' && /^[a-z]{1,20}$/.test(x.page)) : null;
   return k ? k.page : null;
 };
-function stillLines(into) {
+const stillItems = () => (Array.isArray(Office.agent.still) ? Office.agent.still : []).filter((k) => k && typeof k === 'object');
+function stillLines(into, first = false) {
   const name = /^[a-z][a-z0-9_]{0,31}$/;
-  (Array.isArray(Office.agent.still) ? Office.agent.still : []).forEach((k) => {
-    const desk = k && typeof k.desk === 'string' && name.test(k.desk) ? k.desk : '';
+  stillItems().filter((k) => !!k.first === first).forEach((k) => {
+    const desk = typeof k.desk === 'string' && name.test(k.desk) ? k.desk : '';
     const key = desk ? `${desk}.still${typeof k.state === 'string' && name.test(k.state) ? '_' + k.state : ''}` : '';
     if (!key || !Office.has(key)) return;
-    into.append(' ', t(key));
+    const line = first ? into.appendChild(el('div', 'still-first')) : into;
+    line.append(...(first ? [el('strong', '', t(key))] : [' ', t(key)]));
     if (Office.stillOpen(desk) && Office.has(`${desk}.still_open`)) {
       const a = el('a', '', t(`${desk}.still_open`));
       a.href = `#/${desk}/${Office.stillOpen(desk)}`;
-      a.className = 'still-open';
+      a.className = 'btn small still-open';
       a.hidden = a.hash === location.hash;
-      into.append(' ', a);
+      line.append(' ', a);
     }
     const ask = k.ask && typeof k.ask === 'object' ? k.ask : null;
     const words = ask && typeof ask.words === 'string' && /^[a-z][a-z0-9_.]{0,47}$/.test(ask.words) ? `${desk}.${ask.words}` : '';
@@ -1041,7 +1047,7 @@ function stillLines(into) {
         } },
       ],
     });
-    into.append(' ', b);
+    line.append(' ', b);
   });
 }
 

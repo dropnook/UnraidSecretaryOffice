@@ -32,7 +32,7 @@ const HIPPO_PENDING = [197];
 const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 'reads' => 'wss', 'reads_parity' => 'ws', 'later' => 'nss', 'later_parity' => 'ns', 'split_old' => 'wnss',
                        'table_changed' => 'sw', 'table_less' => 'sw', 'mark_changed' => 's', 'mark_held' => 'ns', 'table_parity' => 'ws', 'selftest' => 'ss', 'selftest_parity' => 's',
                        // what a bad day needs, put together by hippoFileBoard()
-                       'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's', 'exam_first' => 's', 'exam_more' => 's', 'exam_ask' => 's', 'stay_op' => 'n', 'safe_op' => 's', 'back_op' => 's', 'lag' => 's', 'lag_later' => 's', 'lag_stuck' => 's',
+                       'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's', 'exam_first' => 's', 'exam_more' => 's', 'exam_ask' => 's', 'hope' => 'ww', 'stay_op' => 'n', 'safe_op' => 's', 'back_op' => 's', 'lag' => 's', 'lag_later' => 's', 'lag_stuck' => 's',
                        // … and what «Investigate» found (hippoWhyBoard())
                        'why_first' => 's', 'why_marks' => 'n', 'why_type' => 'ss', 'why_type_luks' => 'ss', 'why_type_back' => 's', 'why_log' => 'n', 'why_log_copy' => 'ss', 'why_hold' => 'n', 'why_copy' => 's', 'why_direct' => 's', 'why_ask' => 's', 'why_restart' => 's', 'why_table' => 'n', 'why_free' => 'ss', 'why_members' => 'n', 'why_cable' => 'ss', 'why_cables' => 's',
                        'why_others' => 's', 'why_empty' => 's'];
@@ -162,15 +162,21 @@ function hippoPatients(array $f): array
             $out[] = hippoPatient($f, $name, 'pool', $d, $places);
         }
     }
-    // those that stand out first: a dead disk Unraid shows green, then where a wrong hand costs data (no calm board); the rest as Unraid lists them (usort is stable)
+    // those that stand out first: a dead disk Unraid shows green, then where a wrong hand costs data (no calm board), and of those the ones where nothing runs any more; the rest as Unraid lists them (usort is stable)
     $at = fn (array $p): int => match (true) {
-        $p['verdict'] !== 'bad' => 3 + (int) array_search($p['verdict'], ['look', 'wait', $p['verdict']], true),
+        $p['verdict'] !== 'bad' => 4 + (int) array_search($p['verdict'], ['look', 'wait', $p['verdict']], true),
         in_array('exposed', array_column($p['cases'], 'sit'), true) => 0,
-        (bool) array_filter($p['cases'], fn (array $c): bool => $c['level'] === 'bad' && empty($c['board']['calm'])) => 1,
-        default => 2,
+        ($bad = array_filter($p['cases'], fn (array $c): bool => $c['level'] === 'bad' && empty($c['board']['calm']))) !== [] => array_filter($bad, 'hippoStands') ? 1 : 2,
+        default => 3,
     };
     usort($out, fn (array $a, array $b): int => $at($a) <=> $at($b));
     return $out;
+}
+
+/** Is it for this case that nothing runs on that disk any more. Of what his disk file says he knows better: as long as the server works with the disk, or it is open, all its files are there */
+function hippoStands(array $c): bool
+{
+    return !in_array($c['sit'], HIPPO_FILE_CASES, true) || !empty($c['p']['after']) || !empty($c['p']['shut']);
 }
 
 /** One of them: $places are its disks (itself, or the pool's) */
@@ -221,7 +227,7 @@ function hippoPatient(array $f, string $name, string $kind, array $d, array $pla
     }
     $at = array_flip(HIPPO_LEVELS);
     $p['cases'] = hippoWhyCases($f, $name, hippoExamFirst($f, hippoOneAdvice($p['cases']), $places), array_values(array_map('strval', array_column($f['look']['unmount'] ?? [], 'n'))));
-    usort($p['cases'], fn (array $a, array $b): int => $at[$a['level']] <=> $at[$b['level']]);
+    usort($p['cases'], fn (array $a, array $b): int => [$at[$a['level']], !hippoStands($a)] <=> [$at[$b['level']], !hippoStands($b)]);
     // nothing can be told: before «nothing stood out», after everything that is known
     $quiet = match (true) {
         $build !== null => 'wait',
@@ -465,7 +471,7 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
         $p += $first ? ['first' => $first] : [];
         // … a partition that is missing on a disk Unraid starts from may be the one it starts from
         $calm = in_array($sit, ['table_lag', 'table_asked', 'head_half'], true) || $sit === 'table_less' && empty($e['boots']) || in_array($sit, ['table_changed', 'mark_changed', 'head_other'], true) && ($kind === 'parity' || ($sit === 'head_other' ? $after : !$after));
-        $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $kept, !empty($x['held']), $todo, !empty($x['more']), $first !== [], $calm, in_array('stuck', $way, true))]];
+        $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $kept, !empty($x['held']), $todo, !empty($x['more']), $first !== [], $calm, in_array('stuck', $way, true), $after && hippoHope($x['state'], $todo, $x['cant'] ?? null, $head))]];
     }
     if (is_array($t = $f['tests'][$p['id']]['bad'] ?? null)) {              // until a thorough one passes: neither a short nor a cancelled one takes it back
         $out[] = ['sit' => 'selftest', 'level' => 'look', 'p' => ['name' => $place, 'id' => $p['id'], 'pool' => $name] + ($kind === 'pool' ? [] : ['array' => true]) + (is_int($t['at'] ?? null) ? ['since' => $t['at']] : []) + (($t['what'] ?? '') === 'read' ? ['read' => true] : []),
@@ -478,9 +484,9 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
  * The board for what the disk file found, in one order for all of them and for the sheet: leave the server as it is, format nothing — at once the sheet (and the header) to another computer, a copy
  * takes hours and the server may go down in them — then copy what matters away — only then write back. $way: the sheet has blocks for it; without, only the forum helps. $kept: a header is kept.
  * $held: it is open with the header the record knows (hippoHeld()): nobody formatted it, so nobody is asked whether they did · $todo: hippoWay(), for a table that is gone. He operates only with the array stopped: last of all, after
- * the copy, and then at once; the sheet is then only for the day the server doesn't come up any more · $more: another disk wasn't examined since this one's table went: first of all, for what hit one may have hit two · $calm: a missing partition nobody needs for starting the server · $later, $stuck: a restart has to wait, and nothing here helps the disk it waits for (hippoRestartWay())
+ * the copy, and then at once; the sheet is then only for the day the server doesn't come up any more · $more: another disk wasn't examined since this one's table went: first of all, for what hit one may have hit two · $calm: a missing partition nobody needs for starting the server · $later, $stuck: a restart has to wait, and nothing here helps the disk it waits for (hippoRestartWay()) · $hope: hippoHope()
  */
-function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool $kept, bool $held = false, ?string $todo = null, bool $more = false, bool $later = false, bool $calm = false, bool $stuck = false): array
+function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool $kept, bool $held = false, ?string $todo = null, bool $more = false, bool $later = false, bool $calm = false, bool $stuck = false, bool $hope = false): array
 {
     $board = fn (array $say): array => array_map(fn (string $k): array => $k === 'always' ? ['always', DISKSTATE_PARTS['always']] : ["@$k", HIPPO_PARTS[$k]], $say);
     if ($sit === 'table_lag') {
@@ -502,7 +508,7 @@ function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool 
             'operate' => [...$more, ...($after ? [] : ['copy']), 'safe_op', 'back_op'],
             'sheet'   => [...$more, ...$sheet, 'diag_too', ...($after ? [] : ['copy', 'back']), 'always'],
             'examine' => ['exam_ask', ...$sheet, 'diag_too', ...($after ? [] : ['copy'])],
-            default   => [...$more, ...($kept ? ['head_only'] : []), 'diag_too', ...($after ? [] : ['copy']), 'ask'],
+            default   => [...$more, ...($kept ? ['head_only'] : []), 'diag_too', ...($after ? [] : ['copy']), 'ask', ...($hope ? ['hope'] : [])],
         }]);
     }
     if (in_array($sit, ['table_changed', 'mark_changed'], true) && !$after) {

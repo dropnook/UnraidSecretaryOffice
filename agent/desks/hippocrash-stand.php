@@ -231,6 +231,15 @@ function hippoWay(string $state, ?string $cant, bool $sheet, bool $head = false)
 }
 
 /**
+ * Nobody here can help, and nobody knows what is left of the files: may it be said that they have a chance as long as nothing is written to the disk. Not of a disk with faults, for every hour takes something from that one; not of one
+ * whose key area is lost; nor of one that Unraid itself will write to, or that is well
+ */
+function hippoHope(string $state, ?string $todo, ?string $cant, ?string $head = null): bool
+{
+    return in_array($state, ['gone', 'mark'], true) && $todo === 'forum' && !in_array($cant, ['errors', 'keys', 'new', 'placed', 'assigned', 'mine'], true) && !in_array($head, ['lost', 'other'], true);
+}
+
+/**
  * May the server be restarted once? It forgets then what it still knows of a disk whose table, mark or key area is gone. So only when every disk is known to be well; else the names of those that come first. One answer for the board, the
  * operation's card, the operating table and the notice, whether the array runs or not. $disks: [{name, state: hippoFileStands(), sure: nothing else is open about it}]
  */
@@ -281,6 +290,7 @@ function hippoRestartStops(array $rows, array $places): array
 /**
  * The array is stopped: may it be started? {do, name}. One answer for the whole page, for «start it» at one disk would send the user into the next one's trouble.
  * «start» is never what is left over: it is said only when every line of $proven holds. Whatever nobody has thought of is `unknown`, and that is no yes (testHippoMayStart, testHippoPairs).
+ *   settle   he has just written, and Unraid still reads that disk anew: what it says of its places for so long is from before (HIPPO_OP_SETTLE, hippoOpState())
  *   wait     he works right now, or has just been asked to, or the array starts or stops: whatever he knew before says nothing ($job)
  *   look     nobody has looked at the disks yet, or at this one, or since a job of his was broken off. name: … and something is known to be wrong already
  *   missing  an ill disk has no place now, or isn't there: not without it

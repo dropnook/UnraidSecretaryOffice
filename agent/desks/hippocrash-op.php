@@ -24,6 +24,7 @@ const HIPPO_OPS      = 'hippocrash-ops.json';
 const HIPPO_OPS_MAX  = 30;                 // operations kept in the log
 const HIPPO_OP_WAIT  = 300;                // s: one block — each place it asks about may be read from a disk that spins up first
 const HIPPO_OP_ASK   = 30;                 // s: a click older than this is nobody's wish any more
+const HIPPO_OP_SETTLE = 30;                // s: so long after a job of his Unraid may take to read the disk anew (about 10 in the lab)
 const HIPPO_OP_LONG  = 300;                // s: an array that starts or stops for longer than this does so unusually long
 const HIPPO_OP_EVERY = 5;                  // s between two looks at Unraid's files in RAM
 const HIPPO_OP_ROOM  = 16 << 20;           // bytes that stay free on the flash besides the backup
@@ -947,7 +948,7 @@ function hippoOpStart(array $args): void
 
 /**
  * What the page shows while the array is stopped: {time, array: Unraid's word, stopped: for sure, long: it starts or stops for unusually long, and no operation is open that says more, auto: Unraid starts the array by itself after a restart, disks: each with a place but parity: {name, place, mates, id, size, label, fs,
- * luks, text, sector: from the record, t: when its table was last seen well, state: hippoOpStands() — or mark: the table is good, and something else is missing (hippoProofLess(), keys) —, hurt: something was wrong with it before he looked, todo: hippoWay(), cant: why he wouldn't, copy: only a GPT's second copy is missing, and he can complete it, sheet: has the sheet blocks for it, look: hippoOpLook()'s|null, start, end: bytes that would be written},
+ * luks, text, sector: from the record, t: when its table was last seen well, hope: hippoHope(), state: hippoOpStands() — or mark: the table is good, and something else is missing (hippoProofLess(), keys) —, hurt: something was wrong with it before he looked, todo: hippoWay(), cant: why he wouldn't, copy: only a GPT's second copy is missing, and he can complete it, sheet: has the sheet blocks for it, look: hippoOpLook()'s|null, start, end: bytes that would be written},
  * away: ill ones that have no place now or aren't there: {name, id}, begin: hippoMayStart(), at: the last look, job: step.json|null, said: how the last job ended, ops: hippoOpPublic(), saves: hippoOpLeft()}
  */
 function hippoOpState(array $paths): array
@@ -980,8 +981,8 @@ function hippoOpState(array $paths): array
         $head = in_array($e['keys'] ?? null, ['gone', 'kept'], true);
         $todo = $no === 'array' ? null : ($less === null ? hippoWay($stands, $cant, $sheet, $head) : hippoWay('gone', $less, $head || $less === 'bare' && $of['marks'] !== [] && $of['beside'] !== 'unread', $head));
         $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'mates' => max((int) $d['mates'], (int) ($e['mates'] ?? 1)), 'state' => $stands, 'todo' => $todo, 'cant' => $cant, 'hurt' => !empty($e['hurt']) && hippoOpLast($id, $e['hurt']) === null || $keys,
-                    'copy' => $cant === null && ($seen['state'] ?? null) === 'end', 'sheet' => $sheet, 'id' => $id, 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'label' => $e['table']['label'] ?? null, 'fs' => (string) ($e['fs'] ?? ''), 'luks' => !empty($e['luks']), 'text' => (string) ($e['table']['text'] ?? ''),
-                    'sector' => $e['sector'] ?? null, 't' => $e['table']['last'] ?? null, 'look' => $seen, 'start' => $raw === null ? null : strlen($raw[0]), 'end' => $raw === null ? null : strlen($raw[1])];
+                    'hope' => hippoHope($stands, $todo, $cant, $e['keys'] ?? null), 'copy' => $cant === null && ($seen['state'] ?? null) === 'end', 'sheet' => $sheet, 'id' => $id, 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'label' => $e['table']['label'] ?? null, 'fs' => (string) ($e['fs'] ?? ''), 'luks' => !empty($e['luks']), 'text' => (string) ($e['table']['text'] ?? ''),
+                    'sector' => $e['sector'] ?? null, 't' => $e['table']['last'] ?? $e['table']['t'] ?? null, 'look' => $seen, 'start' => $raw === null ? null : strlen($raw[0]), 'end' => $raw === null ? null : strlen($raw[1])];
     }
     $fresh = $runs || $step && time() - (int) ($step['at'] ?? 0) < 10;           // just begun: it has no lock yet
     $stopped = hippoOpStopped($var, $paths);
@@ -992,6 +993,8 @@ function hippoOpState(array $paths): array
     $bad = array_values(array_filter(hippoOpPublic($paths, $var, $runs, $now(['do' => 'look'])), fn (array $o): bool => $o['last'] && hippoOpBad($o) && !$o['over']))[0] ?? null;
     // a step that is left over: that job was ended in the middle, or never began. Only a look tells
     $begin = hippoMayStart($disks, $away, $places, hippoOpNoArray($var, $paths) && ($var['mdState'] ?? '') === 'STARTED' ? 'STOPPED' : (string) ($var['mdState'] ?? ''), is_int($look['at'] ?? null), $bad, $fresh || !$stopped && $bad === null ? 'wait' : ($step ? 'look' : null), (string) ($step['name'] ?? ''));
+    $ago = time() - max([0, ...array_map(fn (array $o): int => $o['phase'] === 'stop' ? 0 : (int) max($o['end'] ?? 0, $o['undone'] ?? 0), hippoOps())]);
+    $begin = in_array($begin['do'], ['main', 'absent', 'unknown'], true) && $ago >= 0 && $ago < ($GLOBALS['hippoOpSettle'] ?? HIPPO_OP_SETTLE) ? ['do' => 'settle'] : $begin;
     $moves = hippoOpKept('moves');
     return ['v' => 1, 'time' => time(), 'array' => (string) ($var['fsState'] ?? ''), 'stopped' => $stopped, 'long' => !$stopped && !$fresh && $bad === null && is_int($moves['at'] ?? null) && time() - $moves['at'] >= HIPPO_OP_LONG, 'auto' => ($var['startArray'] ?? '') !== 'no', 'disks' => $disks, 'away' => $away, 'begin' => $begin, 'at' => $look['at'] ?? null,
             'job' => $fresh ? $step ?: ['do' => '', 'step' => 'begin', 'name' => '', 'at' => time()] : null, 'said' => is_array($look['said'] ?? null) ? $look['said'] : null,
@@ -1033,7 +1036,9 @@ function hippoOpPublic(array $paths, array $var, bool $runs, array $now = []): a
     }
     $knows = fn (array $o): ?bool => isset($at[$o['id']]) ? hippoOpKnows($at[$o['id']][0], $paths) : null;             // null: the disk isn't there
     $ill = array_intersect(array_column($now, 'state'), ['gone', 'changed', 'mark']) !== [];
-    return array_map(function (array $o) use ($ops, $at, $knows, $paths, $var, $runs, $now, $ill): array {
+    $v = paritywhyVar($var);
+    $check = $v['started'] && $v['running'] && $v['correct'] && paritywhyKind($v['action']) === 'check';         // … the very one he asks for
+    return array_map(function (array $o) use ($ops, $at, $knows, $paths, $var, $runs, $now, $ill, $check): array {
         $phase = hippoOpIs($o);
         $last = array_values(array_filter($ops, fn (array $x): bool => $x['id'] === $o['id'] && $x['phase'] !== 'stop'))[0]['op'] ?? null;
         $d = $now[$o['id']] ?? null;
@@ -1043,7 +1048,7 @@ function hippoOpPublic(array $paths, array $var, bool $runs, array $now = []): a
         $parity = !empty($o['parity']) && !hippoOpChecked($var, $o['at']);
         // the array was started since and is stopped again, or the disk was examined since: no news any more; and its parity check can wait while another disk is ill
         $past = (hippoOpStopped($var, $paths) ? $o['start'] !== hippoWhyStart($var) : ($d['seen'] ?? 0) > $o['at']) && (!$parity || $ill);
-        $steps = !$holds || in_array('wait', array_column($d['steps'], 'do'), true) ? [] : [...array_filter($d['steps'], fn (array $s): bool => in_array($s['do'], ['restart', 'later'], true) || !$past && (!in_array($s['do'], ['files', 'examine'], true) || ($d['seen'] ?? 0) < $o['at'])), ...($parity && !$past ? [['do' => 'parity']] : [])];
+        $steps = !$holds || in_array('wait', array_column($d['steps'], 'do'), true) ? [] : [...array_filter($d['steps'], fn (array $s): bool => in_array($s['do'], ['restart', 'later'], true) || !$past && (!in_array($s['do'], ['files', 'examine'], true) || ($d['seen'] ?? 0) < $o['at'])), ...($parity && !$past ? [['do' => 'parity'] + ($check ? ['runs' => true] : [])] : [])];
         return ['phase' => $phase === 'reboot' && $knows($o) !== false ? 'ok' : $phase, 'told' => ($o['told'] ?? null) !== false || $knows($o) !== true, 'parity' => $parity, 'first' => $d['first'] ?? null, 'last' => $last === $o['op'], 'holds' => $holds, 'over' => ($d['seen'] ?? 0) > hippoOpBegan($o) && ($broken || !hippoOpStopped($var, $paths) || in_array($d['state'], ['ok', 'lag', 'mark'], true)), 'steps' => $steps, 'tail' => $steps !== [] && !empty($o['tail'])]
             + array_intersect_key($o, array_flip(['op', 'at', 'end', 'name', 'id', 'size', 'label', 'stood', 'no', 'undone'])) + [
             'files' => array_column([...array_values($o['saves']), ...($o['back'] ?? null) === $o['saves'] ? [] : array_values((array) ($o['back'] ?? []))], 'file'), 'broken' => $broken,

@@ -53,10 +53,19 @@ function officeHippoStoppedNotice(array $s): ?string
         'look' => isset($b['name']) ? 'waits' : 'look',
         'missing', 'first', 'ask', 'new', 'later' => 'waits',
         'restart' => 'restart',
+        'settle' => 'works',            // Unraid is still reading anew what he has just written
         'wait' => null,                 // (without a job: the array starts or stops)
         'start' => [...($b['pools'] ?? []), ...($b['none'] ?? [])] === [] ? null : 'unsure',
         default => 'unsure',
     };
+}
+
+/** … as the notice draws it (core.js stillLines()): what he says goes first, for a disk may have been somewhere else meanwhile. `stop`: he speaks against the start, or can't tell yet: then nobody reads there what comes back once the array runs */
+function officeHippoStoppedLine(array $s): array
+{
+    $state = officeHippoStoppedNotice($s);
+    return ['desk' => 'hippocrash', 'page' => 'table'] + ($state === null ? [] : ['state' => $state, 'first' => true])
+        + (in_array($state, ['works', 'looks', 'waits', 'restart'], true) ? ['stop' => true] : []);
 }
 
 /** What apiState() answers for him then: his page knows by `stopped` that the operating table is all there is */

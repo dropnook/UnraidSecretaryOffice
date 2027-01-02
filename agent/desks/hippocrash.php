@@ -248,7 +248,7 @@ function hippoReap(?bool $hired = null): void
             if ($trouble !== null || $status['exitcode'] !== 0) {
                 $trouble !== null || logLine("Dr. Hippocrash: $what ended without a result (exit code {$status['exitcode']})");
                 if ($slot === 'hippoExam' && $works && !$one) {
-                    hippoExamLast(['at' => time(), 'how' => 'failed', 'slept' => [], 'skipped' => []]);
+                    hippoExamLast(['at' => time(), 'how' => 'failed', 'why' => $trouble ?? 'lost', 'slept' => [], 'skipped' => []]);
                 }
             } elseif ($slot === 'hippoExam') {
                 $GLOBALS['hippoLast'] = null;
@@ -351,7 +351,7 @@ function hippoLookStart(bool $page): void
 
 /**
  * What the page gets — from what was read alone:
- *   time · run: in which start of the array (hippoRun()) · looked: when anything was last judged · phase: hippoPhase()
+ *   time · run: in which start of the array (hippoRun()) · looked: when anything was last judged · examined: when the last examination was · phase: hippoPhase()
  *   array: {parity: waParity(), building: name => waBuilding(), check: hippoCheck()}|null without array disks · tally: hippoTally()
  *   patients: hippoPatients(), each with its `loss` (hippoLoss()) · smart: {disks: hippoSmartView(), need: hippoNeedGone()} · home: hippoHome() · server: hippoServer(), also while the array is stopped
  * While the array isn't running normally the last look stands, as of `looked` — and what he hasn't seen is said to be not examined
@@ -360,7 +360,7 @@ function hippoState(array $f, array $was, ?array $folders): array
 {
     $now = $f['now'];
     $array = array_filter($f['disks'], fn (array $d): bool => in_array($d['type'] ?? '', ['Data', 'Parity'], true) && diskstateAssigned($d));
-    $state = ['v' => 1, 'run' => hippoRun(), 'time' => $now, 'looked' => $f['ready'] ? $now : ($was['looked'] ?? null), 'phase' => $f['phase'],
+    $state = ['v' => 1, 'run' => hippoRun(), 'time' => $now, 'looked' => $f['ready'] ? $now : ($was['looked'] ?? null), 'examined' => $f['examined'] ?? null, 'phase' => $f['phase'],
               'array' => $array ? ['parity' => $f['parity'], 'building' => $f['building'] ?: new stdClass(), 'check' => $f['parity']['works'] > 0 ? $f['check'] ?? null : null] : null,
               'server' => hippoServer($f['paths'] ?? hippoPaths(), $f['disks'] + hippoFreeDisks($f['paths'] ?? hippoPaths(), $f['disks']))];
     if (!$f['ready'] && $f['phase'] !== 'toomany' && !empty($was['patients']) && ($was['looked'] ?? null) !== null) {
