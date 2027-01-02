@@ -298,7 +298,7 @@ function testHippoPairs(): void
                 }
             }
             // taken back, and the server wasn't told: it has to be restarted for that as well, and another disk may forbid it
-            foreach ($luks === [] ? ['well' => true, 'zero' => false] : [] as $two => $may) {
+            foreach ($luks === [] ? ['well' => true, 'zero' => false, 'absent' => false, 'swapped' => false] : [] as $two => $may) {
                 foreach (['yes', 'no'] as $auto) {
                     $o = $s->back('stopped');
                     hippoPairMake($o, 'disk1', 'operated', false);
@@ -352,4 +352,31 @@ function testHippoProofLess(): void
         same("hippo less: $what: its pool's only disk, one of several", [$alone, $several], [hippoProofLess($e, $x + $p, true), hippoProofLess($e, $x + $p, false)]);
     }
     same('hippo less: the record has no number of it: nobody can say what belongs there', null, hippoProofLess(['uuid' => ''], ['own' => 'no'] + $p, true));
+}
+
+/** Every place of disks.ini, as Unraid writes it: what the start would change there. Only a place where all is as Unraid expects it, or that is empty and meant to be, says nothing */
+function testHippoPlaces(): void
+{
+    $tmp = hardeningTmp('hippo-places');
+    $place = function (string $name, string $type, string $id, string $due, string $status, string $parity = 'DISK_OK') use ($tmp): ?string {
+        $one = fn (string $n, string $t, string $i, string $d, string $s): string => "[\"$n\"]\nname=\"$n\"\ntype=\"$t\"\ndevice=\"" . ($i === '' ? '' : 'sdx') . "\"\nid=\"$i\"\nidSb=\"$d\"\nstatus=\"$s\"\n";
+        file_put_contents("$tmp/disks.ini", $one('parity', 'Parity', 'P', 'P', $parity) . $one($name, $type, $id, $due, $status) . $one('flash', 'Flash', 'F', '', 'DISK_OK'));
+        return implode(' ', array_column(array_filter(hippoOpPlaces(['disks_ini' => "$tmp/disks.ini"], ['A' => ['name' => 'disk1'], 'B' => ['name' => 'disk2']]), fn (array $x): bool => $x['name'] === $name), 'how')) ?: null;
+    };
+    foreach ([
+        'as it was' => ['Data', 'A', 'A', 'DISK_OK', null], 'empty, and meant to be' => ['Data', '', '', 'DISK_NP', null],
+        'missing' => ['Data', '', 'A', 'DISK_NP_MISSING', 'absent'], 'missing, whatever its status says' => ['Data', '', 'A', 'DISK_NP', 'absent'],
+        'the array runs without it' => ['Data', '', 'A', 'DISK_NP_DSBL', 'emulated'], 'out of service, and plugged in' => ['Data', 'A', 'A', 'DISK_DSBL', 'emulated'],
+        'another disk' => ['Data', 'B', 'A', 'DISK_WRONG', 'swapped'], 'another disk, whatever its status says' => ['Data', 'B', 'A', 'DISK_OK', 'swapped'],
+        'built anew' => ['Data', 'A', 'A', 'DISK_INVALID', 'rebuilds'], 'built anew on a strange disk' => ['Data', 'N', '', 'DISK_DSBL_NEW', 'rebuilds'], 'built anew on one the record knows from elsewhere' => ['Data', 'B', '', 'DISK_DSBL_NEW', 'swapped'],
+        'a new one' => ['Data', 'N', '', 'DISK_NEW', 'empties'], 'the right one, and Unraid does not take it' => ['Data', 'A', 'A', 'DISK_WRONG', 'main'], 'a word nobody knows' => ['Data', 'A', 'A', 'DISK_BRANDNEW', 'main'], 'no word at all' => ['Data', 'A', 'A', '', 'main'],
+        'empty, and a word nobody knows' => ['Data', '', '', 'DISK_BRANDNEW', 'main'],
+        'a pool\'s, as it was' => ['Cache', 'A', 'A', 'DISK_OK', null], 'a pool\'s, missing' => ['Cache', '', 'A', 'DISK_NP_MISSING', 'absent'], 'a pool\'s, missing, by another word' => ['Cache', '', 'A', 'DISK_NP_DSBL', 'absent'], 'a pool\'s, another disk' => ['Cache', 'B', 'A', 'DISK_WRONG', 'swapped'],
+        'a pool\'s, a new one' => ['Cache', 'N', '', 'DISK_NEW', 'main'], 'a pool\'s, out of service' => ['Cache', 'A', 'A', 'DISK_DSBL', 'main'],
+        'the second parity, empty and meant to be' => ['Parity', '', '', 'DISK_NP_DSBL', null], 'the second parity, missing' => ['Parity', '', 'A', 'DISK_NP_MISSING', 'absent'], 'the second parity, out of service' => ['Parity', 'A', 'A', 'DISK_DSBL', null],
+        'the second parity, a new one' => ['Parity', 'N', '', 'DISK_NEW', 'main'],
+    ] as $what => [$type, $id, $due, $status, $want]) {
+        same("hippo places: $what", $want, $place(['Data' => 'disk1', 'Cache' => 'tank', 'Parity' => 'parity2'][$type], $type, $id, $due, $status));
+    }
+    same('hippo places: a new one, and no parity that would have to be kept right: Unraid empties nothing, and what it does he can\'t say', 'main', $place('disk1', 'Data', 'N', '', 'DISK_NEW', 'DISK_NP_DSBL'));
 }

@@ -349,6 +349,7 @@ function testHippoRules(): void
         'the kernel has another table at one, and of another one he knows nothing' => [['do' => 'later', 'name' => 'disk2'], [$row('disk1', 'lag', 'restart'), $row('disk2', 'unknown', null, ['place' => 'data', 'cant' => 'errors'])]],
         '… and another one he never examined' => [['do' => 'restart', 'none' => ['disk2']], [$row('disk1', 'lag', 'restart'), $row('disk2', 'none', null, ['place' => 'data'])]],
         'a good table, and the file system isn\'t there: fine if that was the user' => [['do' => 'ask', 'name' => 'disk2', 'own' => true], [$ok, $row('disk2', 'mark', 'forum', ['place' => 'data', 'cant' => 'proof'])]], '… its key area is damaged' => [['do' => 'ask', 'name' => 'disk2'], [$ok, $row('disk2', 'mark', 'forum', ['place' => 'data', 'cant' => 'keys'])]],
+        'its table is gone and is said to come back by itself, but Unraid says nothing of it' => [['do' => 'ask', 'name' => 'disk1'], [$row('disk1', 'gone', 'wait', ['place' => 'data'])]],
         'nobody looked yet, and one was ill before' => [['do' => 'look', 'name' => 'disk2'], [$ok, $row('disk2', 'unseen', null, ['hurt' => true])], [], false],
         'another disk in its place, and one is missing' => [['do' => 'swapped', 'name' => 'disk2'], [$ok], [], true, null, [['name' => 'disk1', 'place' => 'data', 'how' => 'absent'], ['name' => 'disk2', 'place' => 'data', 'how' => 'swapped']]],
         'a pool\'s is missing' => [['do' => 'absent', 'name' => 'tank', 'pool' => true], [$ok], [], true, null, [['name' => 'tank', 'place' => 'pool', 'how' => 'absent']]], '… and another one is ill: that comes first' => [['do' => 'ask', 'name' => 'disk2'], [$row('disk2', 'gone', 'forum', ['place' => 'data'])], [], true, null, [['name' => 'tank', 'place' => 'pool', 'how' => 'absent']]],
@@ -356,6 +357,7 @@ function testHippoRules(): void
         '… and Unraid says something else of another' => [['do' => 'main'], [$ok], [], true, null, [['name' => 'disk2', 'place' => 'data', 'how' => 'emulated'], ['name' => 'disk3', 'place' => 'data', 'how' => 'main']]]];
     foreach (['DISABLE_DISK', 'RECON_DISK', 'NEW_ARRAY', 'SWAP_DSBL', 'ERROR:TOO_MANY_MISSING_DISKS', 'STARTED', 'stopped', 'brandnew', ''] as $md) {
         $start["Unraid's own word for the array is «{$md}»"] = [['do' => 'main'], [$ok], [], true, null, [], $md];
+        $start["Unraid's own word for the array is «{$md}», and one is out of service"] = [['do' => 'main'], [$ok], [], true, null, [['name' => 'disk2', 'place' => 'data', 'how' => 'emulated']], $md];
     }
     foreach ($start as $what => $x) {
         same("hippo rules: may the array be started: $what", $x[0], $may($x[1], $x[2] ?? [], $x[3] ?? true, $x[4] ?? null, null, ...array_slice($x, 5)));
@@ -412,6 +414,9 @@ function testHippoMayStart(): void
     $texts = (array) json_decode((string) file_get_contents(OFFICE_DIR . '/public/desks/hippocrash/lang/en.json'), true);
     same('hippo may start: … and every one of them is a sentence on the page', [], array_values(array_filter($reasons, fn (string $r): bool => !isset($texts['op.no.' . (str_starts_with($r, 'held_') ? 'held' : $r)]))));
     same('hippo may start: … and so is every answer', [], array_values(array_filter(['look', 'missing', 'first', 'new', 'ask', 'restart', 'unsure', 'start', 'pools', 'start_none', 'absent', 'swapped', 'swapped_pool', 'later', 'wanted', 'empties', 'emulated', 'rebuilds', 'main', 'unknown'], fn (string $r): bool => !isset($texts["op.next.$r"]))));
+    // what nobody has thought of is no yes: «start» stands once in the code, behind the whole list, and what is left over is «unknown»
+    $body = preg_match('/^function hippoMayStart\(.*?^}/ms', (string) file_get_contents(OFFICE_DIR . '/agent/desks/hippocrash-stand.php'), $m) ? $m[0] : '';
+    same('hippo may start: the yes is proven, never left over', [1, 1, 1, 1], [substr_count($body, "'start'"), substr_count($body, "\$all(\$proven) => ['do' => 'start']"), substr_count($body, "default => ['do' => 'unknown'],"), substr_count($body, 'default =>')]);
     $hows = hippoWordsOf('hippoOpPlaces');
     same('hippo may start: every word Unraid may have for a place is answered for here', ['absent', 'empties', 'emulated', 'main', 'rebuilds', 'swapped'], array_values(array_diff($hows, ['parity', 'data', 'pool'])));
     foreach (['absent' => 'absent', 'emulated' => 'wanted', 'empties' => 'wanted', 'main' => 'main', 'rebuilds' => 'wanted', 'swapped' => 'swapped', 'brandnew' => 'main'] as $how => $want) {
