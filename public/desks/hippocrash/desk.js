@@ -2194,7 +2194,7 @@ function opStopped() {
   if (!opTop().some((o) => o.holds) && nextForum(begin)) out[out.length - 1].appendChild(el('div', 'hc-act')).appendChild(forumButton());
   const say = (l) => Office.namesSome(l.map(placeName));
   const sum = el('div', 'hc-part-box');
-  if (!ill.length && !opAway().length && !opTop().some(opBad) && !opWorks()) sum.appendChild(el('strong', '', `${T(rest.length ? 'op.none_seen' : 'op.none')} `));
+  if (!ill.length && !opAway().length && !opTop().some(opBad) && begin.do !== 'wait' && !(begin.do === 'look' && table.at)) sum.appendChild(el('strong', '', `${T(rest.length ? 'op.none_seen' : 'op.none')} `));
   sum.append(el('span', '', [fine.length ? T('op.fine', { n: fine.length, names: say(fine) }) : '', T('op.at', { when: when(table.at) })].filter(Boolean).join(' ')));
   sum.appendChild(el('div', 'hc-act')).appendChild(look(true));
   out.push(...ill.map(opPatient), ...half.map(opPatient), sum);

@@ -235,7 +235,7 @@ function testHippoOpWrites(): void
                     $said = $o->operate($name);
                     $op = hippoOps()[0] ?? [];
                     same("$at, $what: written back, and told to the kernel", [null, 'ok', $state, $label, $name === 'disk1' && ($label === 'mbr' || in_array($what, ['foreign', 'mbr'], true))], [$said['no'] ?? null, $op['phase'] ?? null, $op['stood'] ?? null, $op['label'] ?? null, $op['parity'] ?? null]);
-                    same("$at, $what: with the sheet's four blocks, word for word, in their order", $blocks, array_column($o->ran, 1));
+                    same("$at, $what: with the sheet's four blocks, word for word, in their order, and the one that writes asks once more first", array_map(fn (string $b): string => str_contains($b, "\ndd if=\$GOOD-start of=\$DISK ") ? hippoOpGuarded($b, $GLOBALS['hippoPaths']) : $b, $blocks), array_column($o->ran, 1));
                     // what a foreign GPT left behind an MBR's partition is nobody's: it stays, and it is no table without its front
                     $now = $o->sum();
                     $size = (int) filesize($o->b->at[$d][0]);
@@ -2024,7 +2024,7 @@ function testHippoOpCode(): void
     same('hippo op code: every command he starts', ["proc_open(['setsid', '-f'", "run(\$c, 60, 4 * HIPPO_MI", "run(['blockdev', '--rereadpt'", "run(['env', '-i'", "run([(string) (\$paths['zpool'"], $calls($op));
     same('hippo op code: … and what reads the flash back reads alone', ["\$run(['sync', '-f', \$file])", "\$run(['sync', \$file, dirname(\$file)])", "\$run(['dd', \"if=\$file\", 'bs=1M', 'iflag=direct', 'status=none'])", "\$run(['dd', \"if=\$file\", 'bs=1M', 'status=none'])"], preg_match_all('/\$run\(.*?\]\)/', $op, $m) ? $m[0] : []);
     $body = fn (string $name, string $code): string => preg_match('/function ' . $name . '\(.*?(?=\bfunction hippo|$)/s', $code, $m) ? $m[0] : '';
-    same('hippo op code: a disk is written to in the way back alone: both ends, by its serial', [2, 2], [substr_count($op, 'of='), substr_count($body('hippoOpBack', $op), 'of=$DISK bs=64K')]);
+    same('hippo op code: a disk is written to in the way back alone: both ends, by its serial', [3, 2, 1], [substr_count($op, 'of='), substr_count($body('hippoOpBack', $op), 'of=$DISK bs=64K'), substr_count($body('hippoOpGuarded', $op), "'dd if=\$GOOD-start of=\$DISK '")]);        // (the third is the place hippoOpGuarded() looks for)
     same('hippo op code: … no file system is made, no mark wiped, no partition tool writes', 0, preg_match('/mkfs|wipefs|sfdisk|sgdisk|parted|cryptsetup|blkdiscard|hdparm|zpool\', \'(?!status)|mdcmd|emcmd/', $op));
     preg_match_all('/(?<!function )hippoOpBlock\(([^)]*\]?)/', $op, $m);
     same('hippo op code: the blocks he runs: the sheet\'s four, in their order, and the way back', ['$blocks[\'table\']', '$blocks[\'save\']', 'hippoOpGuarded($blocks[\'write\'], $paths', '$blocks[\'look\']', 'hippoOpBack($e, $op[\'back\'], $paths'], $m[1]);
