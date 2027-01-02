@@ -2238,7 +2238,8 @@ function nextText(s) {
   const pools = Array.isArray(s.pools) ? s.pools : [];
   const at = (name) => placeName([...opDisks(), ...filed()].find((d) => d.name === name) || { name });
   const none = Array.isArray(s.none) ? s.none : [];
-  return [T(`op.next.${s.do === 'start' && pools.length ? 'start_pools' : s.do === 'ask' && s.own ? 'ask_own' : s.do}`, { name: s.name ? at(s.name) : '', names: Office.namesSome(pools.map(at)), n: pools.length, ok: T('file.mine') }),
+  const own = s.do === 'ask' && s.own;
+  return [T(`op.next.${s.do === 'start' && pools.length ? 'start_pools' : own ? 'ask_own' : s.do}`, { name: s.name ? at(s.name) : '', names: Office.namesSome(pools.map(at)), n: pools.length, ...(own ? { ok: T('file.mine') } : {}) }),
     none.length ? T('op.next.start_none', { names: Office.namesSome(none.map(at)), n: none.length }) : ''].filter(Boolean).join(' ');
 }
 /** … and it sends to the forum */
