@@ -374,7 +374,7 @@
   "op.no.parity": "Su questo disco non ci sono file.",
   "op.no.mine": "La tabella di oggi porta al file system giusto. Non c'è nulla da riscrivere.",
   "op.no.long": "Oggi la partizione o il suo file system è più grande che nella scheda, o si trova in un altro posto. La vecchia tabella non andrebbe più bene.",
-  "op.no.torn": "Più avanti manca un segno di questo file system: la partizione è stata spostata, o il file system è danneggiato. Allora la vecchia tabella da sola non aiuta.",
+  "op.no.torn": "Più in là sul disco manca un segno di questo file system: la partizione è stata spostata, o il file system è danneggiato. Allora la vecchia tabella da sola non aiuta.",
   "op.no.changed": "Il disco non è più come lo hai visto sulla pagina. Non ho scritto nulla. Guardalo di nuovo.",
   "op.no.ok": "La tabella buona c'è già. Non c'è niente da fare.",
   "op.no.room": "Sull'unità di avvio non c'è spazio per la copia di sicurezza. Senza copia non scrivo. Prima libera spazio lì.",

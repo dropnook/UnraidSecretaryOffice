@@ -83,7 +83,7 @@ function hippoTable(string $start, string $end, int $size, int $sector): ?array
             'tail' => $copy !== null && $copy['key'] === $main['key'] && $copy['at'] >= $from ? $copy['at'] : null, 'key' => $main['key']];
 }
 
-/** One of a GPT's two headers with its list, both checksums right, or null. $bytes begin at $from on the disk, the header at $at. at, end: where its list begins and ends · head: the header's own sum, as a block of the sheet makes it */
+/** One of a GPT's two headers with its list, both checksums right, or null. $bytes begin at $from on the disk, the header at $at. at, end: where its list begins and ends · head: the sum of its sector, as a block of the sheet makes it (hippoSheetSum()) */
 function hippoGpt(string $bytes, int $from, int $at, int $sector): ?array
 {
     $h = substr($bytes, $at - $from, $sector);
@@ -108,7 +108,7 @@ function hippoGpt(string $bytes, int $from, int $at, int $sector): ?array
             $parts[] = [$i + 1, $p['first'] * $sector, ($p['last'] - $p['first'] + 1) * $sector];
         }
     }
-    return ['parts' => $parts, 'head' => md5($h), 'other' => $x['other'], 'at' => $list, 'end' => $list + intdiv(strlen($entries) + $sector - 1, $sector) * $sector, 'key' => md5('gpt' . $x['id'] . rtrim($entries, "\0"))];
+    return ['parts' => $parts, 'head' => hippoSheetSum($h), 'other' => $x['other'], 'at' => $list, 'end' => $list + intdiv(strlen($entries) + $sector - 1, $sector) * $sector, 'key' => md5('gpt' . $x['id'] . rtrim($entries, "\0"))];
 }
 
 /** A table as it is kept: the raw bytes of both ends (packed), and in words as `sfdisk -d` says it. t: first seen · last: last seen · over (MBR): the `head` (hippoGpt()) of the GPT whose second copy stands at the disk's end all the same, '' none: from before */
@@ -116,8 +116,8 @@ function hippoTableKeep(array $table, string $start, string $end, int $size, str
 {
     $raw = substr($start, 0, $table['keep']) . ($table['tail'] === null ? '' : substr($end, $table['tail'] - $size));
     $last = array_values(array_filter([hippoGpt($end, $size - strlen($end), $size - 512, 512), hippoGpt($end, $size - strlen($end), $size - 4096, 4096)]))[0]['head'] ?? '';
-    return ($table['label'] === 'mbr' ? ['over' => $last] : []) + ['t' => $now, 'last' => $now, 'label' => $table['label'], 'key' => $table['key'], 'keep' => $table['keep'], 'tail' => $table['tail'], 'parts' => $table['parts'],
-            'raw' => base64_encode((string) gzencode($raw, 9)), 'text' => $text];
+    return ['t' => $now, 'last' => $now, 'label' => $table['label'], 'key' => $table['key'], 'keep' => $table['keep'], 'tail' => $table['tail'], 'parts' => $table['parts'],
+            'raw' => base64_encode((string) gzencode($raw, 9)), 'text' => $text] + ($table['label'] === 'mbr' ? ['over' => $last] : []);
 }
 
 /** A kept table's bytes: [the start, the end] — null when they aren't what they should be */
@@ -802,6 +802,12 @@ function hippoSheetPartReads(): string
     return '( ' . hippoSheetReads('$PART') . "\n" . '  READS 0 $(blockdev --getsize64 $PART) )';
 }
 
+/** The sum of a sector as the table's block makes it: of its bytes written out, for a shell keeps no zeros */
+function hippoSheetSum(string $sector): string
+{
+    return md5(bin2hex($sector) . "\n");
+}
+
 /** The uuid a block may ask for: '' where the record knows none, null for one no pattern of a shell should get to see — then there is no block */
 function hippoSheetUuid(mixed $uuid): ?string
 {
@@ -877,8 +883,8 @@ function hippoSheet(array $e): array
     // at that very place stay as they are. Each of them, and the disk's own two ends, must be readable (hippoSheetReads()); and a table
     // blkid has another name for than sfdisk (or sfdisk none) has partitions nobody asked about. A partition may reach
     // past the disk's end (a bigger disk's table; a GPT's first sector alone, which says 2 TiB): asked as far as there is a disk. PMBR: what a GPT leaves in the first sector when both its copies are gone
-    // … and where no GPT begins the disk, but a second copy of one ends it: only the record's own may. Another one is somebody's who has divided the disk anew since, and what it leads to nobody has asked. (On one line with the loop: lost, it takes the loop's beginning with it)
-    $last = $t['label'] === 'mbr' ? $t['over'] ?? null : ($raw[1] === '' ? null : md5(substr($raw[1], -$sector)));
+    // … and where no GPT begins the disk, but a second copy of one ends it: only the record's own may. Another one is somebody's who has divided the disk anew since, and what it leads to nobody has asked. (4546…: «EFI PART». In braces: without one of its lines it is none of the shell's commands any more)
+    $last = $t['label'] === 'mbr' ? $t['over'] ?? null : ($raw[1] === '' ? null : hippoSheetSum(substr($raw[1], -$sector)));
     $own = (int) ($e['part'] ?? 1);
     [$mine, $rest] = [[], []];
     foreach ($t['parts'] as [$n, $from, $len]) {
@@ -888,9 +894,9 @@ function hippoSheet(array $e): array
     $known = "( S=\$(blockdev --getss \$DISK); blockdev --flushbufs \$DISK || exit\n  trap 'rm -f \$GOOD-now \$GOOD-piece \$GOOD-first' EXIT\n  HOW='bs=1M status=none iflag=direct,skip_bytes,count_bytes'\n  TO='bs=1M status=none conv=notrunc oflag=seek_bytes'\n  " . hippoSheetReads('$DISK') . "\n  READS 0 \$SIZE || exit\n"
            . "  T=\$(sfdisk -d \$DISK 2>/dev/null)\n  case \$(blkid -p -s PTTYPE -o value \$DISK) in\n"
            . "    '' | PMBR | \"\$(echo \"\$T\" | sed -n 's/^label: //p')\") ;; *) exit 1;; esac\n"
-           . ($last === null ? '  ' : "  [ \"\$(dd if=\$DISK \$HOW skip=\$S count=\$S | head -c 8 | tr -d '\\0')\" = 'EFI PART' ] || [ \"\$(dd if=\$DISK \$HOW skip=\$(( SIZE - S )) count=\$S | head -c 8 | tr -d '\\0')\" != 'EFI PART' ] ||"
-                . " [ \"\$(dd if=\$DISK \$HOW skip=\$(( SIZE - S )) count=\$S | md5sum)\" = \"$last  -\" ] || exit; ")
-           . 'for P in ' . implode(' ', ['0:$(( SIZE / S / 2 ))', ...$mine]) . " \$(echo \"\$T\" |\n"
+           . ($last === null ? '' : implode("\n", ['  FIRST=$(dd if=$DISK $HOW skip=$S count=$S |', '    od -An -v -tx1 | tr -d " \n")', '  LAST=$(dd if=$DISK $HOW skip=$(( SIZE - S )) count=$S |', '    od -An -v -tx1 | tr -d " \n")',
+                '  [ ${#FIRST}:${#LAST} = $(( S * 2 )):$(( S * 2 )) ] || exit', '  { [ "${FIRST#4546492050415254}" != "$FIRST" ] ||', '    [ "${LAST#4546492050415254}" = "$LAST" ] ||', "    [ \"\$(echo \$LAST | md5sum)\" = \"$last  -\" ]; } || exit\n"]))
+           . '  for P in ' . implode(' ', ['0:$(( SIZE / S / 2 ))', ...$mine]) . " \$(echo \"\$T\" |\n"
            . '    sed -n \'s/^[^ ]* *: *start= *\([0-9]*\), *size= *\([0-9]*\).*/\1:\2/p\'' . ($rest ? " |\n    grep -vxF -e " . implode(' -e ', $rest) : '') . "); do\n"
            . "    FROM=\$(( \${P%:*} * S )); LEN=\$(( \${P#*:} * S ))\n"
            . "    [ \$FROM -ge \$SIZE ] && continue\n    LEN=\$(( FROM + LEN > SIZE ? SIZE - FROM : LEN ))\n    READS \$FROM \$LEN || exit\n    [ \$FROM = 0 ] && T1=partition-table || T1=-\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, hippoOwn($e)['besides'], '-O $FROM -S $LEN $DISK', 'exit 1', '$GOOD-now', hippoSheetCopy())) . "\n" . hippoSheetMoved($uuid, $mine[0] ?? '') . hippoSheetFits($e, $mine[0] ?? '') . "  done )";

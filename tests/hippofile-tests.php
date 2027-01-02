@@ -560,12 +560,12 @@ function testHippoFileKeeps(): void
     same('hippo file: … where its data lay stays with it: the table gone, another one there, no device any more', [['md1p1', 1, 65011712], ['md1p1', 1, 65011712]],
         [$lay(hippoFileTake($data, $d(null, ['md' => null, 'psize' => 0]), $now + $day)), $lay(hippoFileTake($data, $d($other, ['md' => 'md1p1', 'part' => 2, 'psize' => 1000]), $now + $day))]);
     same('hippo file: … on purpose: where it lies now', ['md1p1', 1, 70000000], $lay(hippoFileTake($data, $d($other, ['md' => 'md1p1', 'psize' => 70000000, 'uuid' => '88', 'named' => '88']), $now + $day)));
-    // three in all, none twice
+    // the good one and HIPPO_WAS before it, none twice
     $m = $good;
-    foreach (['b', 'c', 'd', 'c'] as $i => $id) {
+    foreach (['b', 'c', 'd', 'e', 'f', 'g', 'h', 'f'] as $i => $id) {
         $m = hippoFileMine(hippoFileTake($m, $r(hippoMakeGpt([[2048, 129023]], id: $id)), $now + $i * $day));
     }
-    same('hippo file: the last three tables, none twice', [2, 3], [count($m['was']), count(array_unique([$m['table']['key'], ...array_column($m['was'], 'key')]))]);
+    same('hippo file: the good table and the last five before it, none twice', [5, 6], [count($m['was']), count(array_unique([$m['table']['key'], ...array_column($m['was'], 'key')]))]);
 
     // on purpose
     $meant = fn (array $ends, array $more, ?array $was = null): string => hippoTableIs($was ?? $e, hippoTable($ends[0], $ends[1], HIPPO_T_SIZE, 512), $r($ends, $more));
@@ -3730,7 +3730,7 @@ function testHippoFileCases(): void
         $l = langFile(OFFICE_WEB . "/desks/hippocrash/lang/$c.json");
         $want = ['why.table_gone_array', 'why.selftest', 'why.shut', 'why.partition', ...array_map(fn ($k) => "why.and_head_$k", ['gone', 'lost', 'other']), ...array_map(fn ($k) => "why.cause_$k", ['table', 'mark', 'head'])];
         foreach (HIPPO_FILE_CASES as $sit) {
-            $want = [...$want, "case.$sit", "why.$sit", ...(str_ends_with($sit, '_changed') || in_array($sit, ['head_half', 'table_lag'], true) ? [] : ["why.{$sit}_after"])];
+            $want = [...$want, "case.$sit", "why.$sit", ...(str_ends_with($sit, '_changed') || in_array($sit, ['head_half', 'table_lag', 'table_asked', 'table_less'], true) ? [] : ["why.{$sit}_after"])];
         }
         same("hippo file cases: every one has its title and its reason ($c)", [], array_values(array_filter($want, fn ($k) => !isset($l[$k]))));
         // what the lab saw on one version is no promise for this server, and the lab is nothing the user has to know of
