@@ -37,7 +37,7 @@ const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 
                        'why_first' => 's', 'why_marks' => 'n', 'why_type' => 'ss', 'why_type_luks' => 'ss', 'why_type_back' => 's', 'why_log' => 'n', 'why_log_copy' => 'ss', 'why_hold' => 'n', 'why_copy' => 's', 'why_direct' => 's', 'why_ask' => 's', 'why_restart' => 's', 'why_table' => 'n', 'why_free' => 'ss', 'why_members' => 'n', 'why_cable' => 'ss', 'why_cables' => 's',
                        'why_others' => 's', 'why_empty' => 's', 'copy_first' => 's'];
 /** The boards' sentences that say: leave the array running, or copy first — what can be read there now may be out of reach once it is stopped … */
-const HIPPO_HOLDS   = ['@stay', '@copy', '@table_changed', '@table_less', '@mark_changed', '@mark_held', '@why_hold', '@why_copy', 'bare', 'last', 'array', 'exposed'];
+const HIPPO_HOLDS   = ['@stay', '@copy', '@table_changed', '@table_less', '@mark_changed', '@mark_held', '@why_hold', '@why_copy', 'bare', 'last', 'btrfs', 'array', 'exposed'];
 /** … and those whose way goes through stopping it, restarting the server or switching it off. So the first ones come before these, on every page (hippoTurn()) */
 const HIPPO_STOPS   = ['@back_op', '@why_type', '@why_type_luks', '@why_restart', '@why_free', '@why_direct', '@why_cable', '@why_cables', '@lag', 'gone', 'check', 'retyped', 'locked', 'split', 'shrunk', 'shrunk_zfs', 'overrun', 'hands', 'hands_all', 'hands_unknown'];
 /** What a device that failed in this way asks for: a suspicion, not a hand */

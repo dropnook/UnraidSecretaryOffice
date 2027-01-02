@@ -611,8 +611,9 @@ function testHippoUrgent(): void
             'diag' => 'what a restart takes away', '@diag_too' => 'what a restart takes away', 'start' => 'only the setting for the start by itself'];
     $backup = ['idle', 'errors', 'checksums', '@wear', '@reads', '@later', '@selftest'];            // only without a backup, and it can be read again after a stop
     $closed = ['@why_log_copy', '@copy_first'];                                                      // it isn't mounted: a stop takes nothing from it · the sentence itself
+    $report = ['diag', '@diag_too'];                                                                 // saves Unraid's diagnostics, none of his files
     $stops = $copies = [];
-    foreach (['de' => ['/\b[Ss]topp|gestoppt|[Nn]eu (?:zu )?start|[Nn]eustart|[Aa]usschalt|[Aa]us(?:ge|zu)schalt/', '/kopieren/'], 'en' => ['/\bstop|\brestart|\breboot|\bswitch\w* .{0,25}\boff\b|\bshut\w* down|\bpower\w* off/i', '/\bcopy (?!of)/i']] as $lang => [$stop, $copy]) {
+    foreach (['de' => ['/\b[Ss]topp|gestoppt|[Nn]eu (?:zu )?start|[Nn]eustart|[Aa]usschalt|[Aa]us(?:ge|zu)schalt/', '/kopieren|sichern/'], 'en' => ['/\bstop|\brestart|\breboot|\bswitch\w* .{0,25}\boff\b|\bshut\w* down|\bpower\w* off/i', '/\bcopy (?!of)|\bback up\b/i']] as $lang => [$stop, $copy]) {
         $office = json_decode((string) file_get_contents(OFFICE_WEB . "/lang/$lang.json"), true);
         $his = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/hippocrash/lang/$lang.json"), true);
         foreach ([...array_map('strval', array_keys(DISKSTATE_PARTS)), ...array_map(fn (string $k): string => "@$k", array_keys(HIPPO_PARTS))] as $k) {
@@ -622,8 +623,8 @@ function testHippoUrgent(): void
         }
     }
     same('hippo urgent: a sentence that stops the array, restarts the server or switches it off, and isn\'t in HIPPO_STOPS', [], array_values(array_diff(array_keys($stops), HIPPO_STOPS, array_keys($not))));
-    same('hippo urgent: … that copies first, and isn\'t in HIPPO_HOLDS', [], array_values(array_diff(array_keys($copies), HIPPO_HOLDS, $backup, $closed)));
-    same('hippo urgent: … and no list holds one that says nothing of the kind', [[], []], [array_values(array_diff([...HIPPO_STOPS, ...array_keys($not)], array_keys($stops))), array_values(array_diff([...$backup, ...$closed], array_keys($copies)))]);
+    same('hippo urgent: … that copies first, and isn\'t in HIPPO_HOLDS', [], array_values(array_diff(array_keys($copies), HIPPO_HOLDS, $backup, $closed, $report)));
+    same('hippo urgent: … and no list holds one that says nothing of the kind', [[], []], [array_values(array_diff([...HIPPO_STOPS, ...array_keys($not)], array_keys($stops))), array_values(array_diff([...$backup, ...$closed, ...$report], array_keys($copies)))]);
 
     // «Investigate» found why tank can't be mounted, and its way is a restart, or the server switched off
     foreach (['@why_free' => ['kind' => 'imported', 'other' => 'tank9'], '@why_direct' => ['kind' => 'unknown', 'code' => 'adapter'], '@why_cables' => ['kind' => 'reads']] as $key => $why) {
@@ -646,6 +647,31 @@ function testHippoUrgent(): void
             } finally {
                 $o->close();
             }
+        }
+    }
+    // a Btrfs pool lost a disk and still runs: what matters there is backed up before anyone stops the array for disk1
+    foreach (['disk1', 'tank'] as $top) {
+        $o = new HippoOpBench('hippo-urgent', 'gpt');
+        $boot = $GLOBALS['hippoBoot'] ?? null;
+        try {
+            $o->ini = [$top => $o->ini[$top]] + $o->ini;
+            $o->up();
+            $gone('sdc')($o);
+            $o->kernel('sdc');
+            $GLOBALS['hippoBoot'] = 'boot-2';
+            $o->ini['disk1'] = ['fsStatus' => 'Unmountable: Unsupported or no file system'] + $o->ini['disk1'];
+            $o->up();
+            $o->b->exam();
+            hippoAdviceRuns($o);
+            $f = $o->b->lab->facts;
+            $f['look']['members']['btrfs:u:2'] = ['n' => 'tank2', 'id' => 'SAMPLE_TANK2', 'pool' => 'tank', 'fs' => 'btrfs', 'sit' => 'btrfs', 'busy' => false, 'filling' => false, 'off' => false, 'array' => false, 'state' => 'MISSING'];
+            $bad = array_column(array_filter(hippoPatients($f), fn (array $p): bool => $p['verdict'] === 'bad'), null, 'name');
+            $keys = array_column($bad['disk1']['cases'][0]['board']['parts'] ?? [], 0);
+            same("hippo urgent: a disk of the Btrfs pool tank is missing, he can operate disk1, Unraid lists $top first", [['tank', 'disk1'], ['@copy_first', '@back_op'], ['tank']],
+                [array_keys($bad), array_values(array_intersect($keys, ['@copy_first', '@back_op'])), $bad['disk1']['cases'][0]['p']['first'] ?? null], implode(' ', $keys));
+        } finally {
+            $o->close();
+            $GLOBALS['hippoBoot'] = $boot;
         }
     }
     // no files lie on a parity disk: nobody is sent to copy them
