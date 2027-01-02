@@ -23,6 +23,7 @@ const HIPPO_PAIRS = [
     'slots'     => ['no', false, false],                // … only the keys in it, and the last examination found that: its beginning is whole, and it opens with no password
     'formatted' => ['no', false, false, 'format'],      // … and another file system stands there
     'unread'    => ['no', false, false, 'format'],      // it doesn't answer
+    'errors'    => ['no', false, false, 'format'],      // the last examination found all well, and Unraid counts errors on it since: he leaves it in peace
     'never'     => ['named', true, false, 'yes'],       // he never examined it (a pool's: it may well be one without a table, and nothing is ever written to it)
     'early'     => ['yes', true, false],                // examined by an older version: with the array stopped he looks for himself, while it runs the next examination tells
     'asked'     => [null, null, false],                 // … and another table stood there then: where it leads nobody has asked yet
@@ -37,14 +38,21 @@ const HIPPO_PAIRS = [
     'pulled'    => ['no', false, null],                 // … and then it was unplugged
     'undone'    => ['no', false, false],                // … and it was taken back
 ];
+/** Where the answer to a restart isn't the same with the array stopped and running; why, stands at hippoRestartRuns() */
+const HIPPO_PAIRS_APART = ['never', 'early', 'rebuild'];
 /** … these can't happen to a pool's disk, or Unraid has no word for them there */
 const HIPPO_PAIRS_ARRAY = ['slots', 'new', 'failed', 'rebuild', 'operated', 'needs', 'pulled', 'undone'];
 /** What is done on the operating table, and what only the record or Unraid's files know: it comes before, and after, what happens to the disks */
 const HIPPO_PAIRS_FIRST = ['operated', 'needs', 'pulled', 'undone'];
-const HIPPO_PAIRS_LAST = ['never', 'early', 'asked', 'rebuild', 'failed'];
+const HIPPO_PAIRS_LAST = ['errors', 'never', 'early', 'asked', 'rebuild', 'failed'];
+/** With an MBR instead of a GPT: what is another way there */
+const HIPPO_PAIRS_MBR = ['well', 'zero', 'foreign', 'mark', 'lag', 'operated', 'needs', 'undone', 'absent'];
 /** What the page says, by its words; and the sheet's rules for any emergency, which hold on any day */
 const HIPPO_PAIRS_SAYS = ['yes' => '/Du kannst das Array starten/', 'no' => '/[Ss]tarte das Array (?:noch )?nicht|[Ss]chliess \S+ (?:wieder )?an, bevor du das Array startest|Startest du das Array/', 'if' => '/Ist das so gewollt, starte das Array/', 'restart' => '/(?:Den Server|Starte den Server) einmal neu/',
-    'stay' => '/nicht neu(?: starten|:)/', 'format' => '/nie auf ⟦Format⟧/', 'named' => '/nie untersucht/', 'auto' => '/⟦Enable auto start⟧/', 'silent' => '/bekomme gerade keine Antwort/'];
+    'stay' => '/nicht neu(?: starten|:)/', 'format' => '/nie auf ⟦Format⟧/', 'named' => '/nie untersucht/', 'auto' => '/⟦Enable auto start⟧/', 'silent' => '/bekomme gerade keine Antwort/',
+    'else' => '/defekt oder absichtlich|absichtlich ersetzt|Kommst du so nicht weiter/', 'care' => '/Starte das Array nur, wenn/'];
+/** … what the stand-in page hands over besides its places */
+const HIPPO_PAIRS_NOT = ['silent' => 1, 'soon' => 1, 'buttons' => 1, 'acts' => 1];
 const HIPPO_PAIRS_PAPER = ['sheet.f1' => 1, 'sheet.w4' => 1, 'sheet.t2' => 1];
 
 /** One server for many pairs: making one takes its time, putting one back hardly any. $luks: which of the two disks is encrypted */
@@ -54,10 +62,10 @@ final class HippoPairs
     private array $kept = [];
     private array $ends = [];
 
-    public function __construct(private array $luks)
+    public function __construct(private array $luks, string $label = 'gpt')
     {
         $keys = $this->keys(...);
-        $this->o = $o = new HippoOpBench('hippo-pairs', 'gpt', array_map(fn (string $x): array => ['fsType' => 'luks:' . $x], array_intersect_key(['disk1' => 'xfs', 'tank' => 'zfs'], array_flip($luks))), function (HippoOpBench $o) use ($keys, $luks): void {
+        $this->o = $o = new HippoOpBench('hippo-pairs', $label, array_map(fn (string $x): array => ['fsType' => 'luks:' . $x], array_intersect_key(['disk1' => 'xfs', 'tank' => 'zfs'], array_flip($luks))), function (HippoOpBench $o) use ($keys, $luks): void {
             hippoSetHeads(true);
             foreach ($luks as $name) {
                 $o->b->write(self::dev($name) . '1', 0, hippoMakeLuks2(self::uuid($name)));
@@ -163,6 +171,7 @@ function hippoPairMake(HippoOpBench $o, string $name, string $what, bool $runs):
         'slots' => $b->write("{$dev}1", 0, hippoMakeLuks2(HippoPairs::uuid($name), 'x')),
         'formatted' => [$b->write("{$dev}1", 0, str_repeat("\0", 2 * HIPPO_MIB)), $b->write("{$dev}1", 0, hippoWhyImage('xfs-v4')['start']), $b->marks["{$dev}1"] = [[0, 4, '99999999-8888-4777-8666-555555555555']], $name === 'disk1' && $b->marks['md1p1'] = $b->marks['sdc1']],
         'unread' => $b->say[$dev] = ['start' => [1, '']] + ($b->say[$dev] ?? []),
+        'errors' => $ini(['numErrors' => '1']),
         'never' => $both(fn (array $e): array => []),
         'early' => $both(fn (array $e): array => array_diff_key($e, ['ran' => 1, 'proof' => 1])),
         'asked' => $both(fn (array $e): array => ['new' => ['key' => 'another', 't' => time() - 700, 'boot' => 'boot-1', 'run' => hippoRun()] + $e['table']] + $e),
@@ -197,7 +206,7 @@ function hippoPairWrong(array $pair, array $places, bool $runs): array
     $may = array_map($of, array_keys($pair), $pair);
     [$start, $again] = [array_column($may, 0), array_column($may, 1)];
     $says = fn (string $what, array $in): bool => array_filter($in, fn (array $texts): bool => (bool) preg_grep(HIPPO_PAIRS_SAYS[$what], array_diff_key($texts, HIPPO_PAIRS_PAPER))) !== [];
-    $here = array_diff_key($places, ['silent' => 1, 'buttons' => 1]);
+    $here = array_diff_key($places, HIPPO_PAIRS_NOT);
     $lag = array_intersect($pair, ['lag', 'needs']) !== [];
     $wrong = [];
     $never = function (string $what, string $why) use ($says, $here, &$wrong): void { $says($what, $here) && $wrong[] = $why; };
@@ -225,7 +234,7 @@ function hippoPairWrong(array $pair, array $places, bool $runs): array
 /** He works, his last job never said how it ended, or nobody has looked yet: nothing is known for sure, whatever the disks are like — and the notice above every page says so too */
 function hippoPairOpen(array $places): array
 {
-    $says = fn (string $what): bool => array_filter(array_diff_key($places, ['silent' => 1, 'buttons' => 1]), fn (array $texts): bool => (bool) preg_grep(HIPPO_PAIRS_SAYS[$what], $texts)) !== [];
+    $says = fn (string $what): bool => array_filter(array_diff_key($places, HIPPO_PAIRS_NOT), fn (array $texts): bool => (bool) preg_grep(HIPPO_PAIRS_SAYS[$what], $texts)) !== [];
     return [...array_map(fn (string $x): string => "«{$x}»", array_values(array_filter(['yes', 'if', 'restart'], $says))), ...(isset($places['notice']) ? [] : ['the notice is silent'])];
 }
 
@@ -236,7 +245,27 @@ function hippoPairSilent(array $places): array
     $wrong = [];
     array_filter(['yes', 'if', 'restart'], $says) && $wrong[] = 'a yes';
     $says('silent') || $wrong[] = 'no word of it';
+    isset($places['soon']['op.silent']) && $wrong[] = 'after 15 seconds, and that may be a healthy server';
     array_filter($places['buttons'] ?? [], fn (string $x): bool => preg_match('/‹op\.(?:go|undo|look|again)›/', $x) === 1) && $wrong[] = 'a button';
+    return $wrong;
+}
+
+/**
+ * Every no has a way out. Stopped: a yes of any kind, a restart, or something to press — and where a disk isn't there, or another one is, also what to do when that can't be helped. Running: a restart that has to wait names what to press, and
+ * once the disks were examined ($again) that is no examination any more
+ */
+function hippoPairOut(array $places, bool $runs, bool $again): array
+{
+    $here = array_diff_key($places, HIPPO_PAIRS_NOT);
+    $says = fn (string $what): bool => array_filter($here, fn (array $texts): bool => (bool) preg_grep(HIPPO_PAIRS_SAYS[$what], array_diff_key($texts, HIPPO_PAIRS_PAPER))) !== [];
+    $press = fn (string $keys): bool => (bool) preg_grep("/‹(?:office\\.)?(?:hippocrash\\.)?(?:$keys)›/", $places['acts'] ?? []);
+    if ($runs) {
+        return !$says('stay') || $press('board\\.forum|board\\.to_sheet|op\\.to|board\\.main' . ($again ? '' : '|exam\\.now')) ? [] : ['the restart has to wait, and there is nothing to be done for it'];
+    }
+    $wrong = array_filter(['yes', 'if', 'restart', 'care'], $says) || $press('op\\.go|op\\.look|board\\.forum|board\\.main') || isset($here['table']['op.next.look']) && $press('op\\.again') ? [] : ['a no, and no way out'];
+    $gone = array_filter($here, fn (array $texts): bool => isset($texts['op.next.absent']) || isset($texts['op.next.swapped']) || isset($texts['op.next.swapped_pool']) || isset($texts['op.next.missing'])) !== [];
+    $gone && !$says('else') && $wrong[] = 'a disk is missing, and not a word for the day it is dead';
+    preg_grep('/Kommst du so nicht weiter/', $here['table'] ?? []) && !($press('board\\.forum') && $press('board\\.diag')) && $wrong[] = 'sent to the forum, with no button';
     return $wrong;
 }
 
@@ -249,12 +278,14 @@ function testHippoPairs(): void
     $all = array_keys(HIPPO_PAIRS);
     $states = $pairs = $undone = [];
     $crypt = ['head', 'slots'];
-    foreach ([[], ['disk1'], ['tank'], ['disk1', 'tank']] as $luks) {
-        $s = new HippoPairs($luks);
+    same('hippo pairs: a restart: the same answer with the array stopped and running, but for these', HIPPO_PAIRS_APART, array_keys(array_filter(HIPPO_PAIRS, fn (array $x): bool => $x[1] !== null && $x[2] !== null && $x[1] !== $x[2])));
+    foreach ([[], ['disk1'], ['tank'], ['disk1', 'tank'], null] as $luks) {
+        [$label, $luks, $only] = $luks === null ? ['mbr', [], HIPPO_PAIRS_MBR] : ['gpt', $luks, $all];
+        $s = new HippoPairs($luks, $label);
         try {
             foreach (['stopped' => false, 'running' => true] as $how => $runs) {
-                foreach ($all as $one) {
-                    foreach (array_diff($all, HIPPO_PAIRS_ARRAY) as $two) {
+                foreach ($only as $one) {
+                    foreach (array_diff($only, HIPPO_PAIRS_ARRAY) as $two) {
                         if (array_keys(array_filter(['disk1' => in_array($one, $crypt, true), 'tank' => in_array($two, $crypt, true)])) !== $luks || in_array(null, [HIPPO_PAIRS[$one][$runs ? 2 : 0], HIPPO_PAIRS[$two][$runs ? 2 : 0]], true)) {
                             continue;
                         }
@@ -272,7 +303,7 @@ function testHippoPairs(): void
                             $o->stop();
                         }
                         $make(array_diff($all, HIPPO_PAIRS_FIRST, $runs ? HIPPO_PAIRS_LAST : ['slots']));
-                        $at = "$how: disk1 $one, tank $two";
+                        $at = ($label === 'mbr' ? 'mbr, ' : '') . "$how: disk1 $one, tank $two";
                         if ($runs) {
                             $o->b->ini($o->ini);
                             $o->b->exam();
@@ -281,6 +312,11 @@ function testHippoPairs(): void
                             $o->b->ini($o->ini, $var);
                             $states[$at] = hippoAdviceRuns($o, $var);
                             $pairs[$at] = $pair;
+                            if (array_intersect($pair, ['lag', 'needs']) && in_array(false, [HIPPO_PAIRS[$one][2], HIPPO_PAIRS[$two][2]], true)) {
+                                $o->b->exam();
+                                $o->b->ini($o->ini, $var);
+                                $states["$at, examined again"] = hippoAdviceRuns($o, $var);
+                            }
                             continue;
                         }
                         $o->again();
@@ -298,7 +334,7 @@ function testHippoPairs(): void
                 }
             }
             // taken back, and the server wasn't told: it has to be restarted for that as well, and another disk may forbid it
-            foreach ($luks === [] ? ['well' => true, 'zero' => false, 'absent' => false, 'swapped' => false] : [] as $two => $may) {
+            foreach ($luks === [] && $label === 'gpt' ? ['well' => true, 'zero' => false, 'absent' => false, 'swapped' => false] : [] as $two => $may) {
                 foreach (['yes', 'no'] as $auto) {
                     $o = $s->back('stopped');
                     hippoPairMake($o, 'disk1', 'operated', false);
@@ -337,7 +373,9 @@ function testHippoPairs(): void
         $n = $runs ? null : officeHippoStoppedNotice($state['op']);
         $places = $page[$at] + ($n === null ? [] : ['notice' => ["still_$n" => $texts["still_$n"]]]);
         $runs || same("hippo pairs: $at, and nobody answers any more", [], hippoPairSilent($places));
-        same("hippo pairs: $at", [], isset($pairs[$at]) ? hippoPairWrong($pairs[$at], $places, $runs) : hippoPairOpen($places));
+        $again = str_ends_with($at, ', examined again');
+        str_ends_with($at, ', he works') || same("hippo pairs: $at: a way out", [], hippoPairOut($places, $runs, $again));
+        $again || same("hippo pairs: $at", [], isset($pairs[$at]) ? hippoPairWrong($pairs[$at], $places, $runs) : hippoPairOpen($places));
     }
 }
 
@@ -354,6 +392,109 @@ function testHippoProofLess(): void
     same('hippo less: the record has no number of it: nobody can say what belongs there', null, hippoProofLess(['uuid' => ''], ['own' => 'no'] + $p, true));
 }
 
+/**
+ * What one disk of the array and one pool don't show: parity as a place, a pool's second disk, Unraid's words for a pool's disk, what it announces for the start (mdResyncAction), and a server with pools alone. Array stopped, looked at; each
+ * beside a pool that is well and, where it says so, one that waits for the restart
+ */
+function testHippoMorePlaces(): void
+{
+    if (testsNode() === '') {
+        check('hippo more places: node is missing here - skipped', true);
+        return;
+    }
+    $gone = ['id' => '', 'device' => '', 'status' => 'DISK_NP_MISSING'];
+    $two = ['name' => 'tank2', 'type' => 'Cache', 'device' => '', 'id' => '', 'idSb' => 'MODEL_SERIAL-tank2', 'status' => 'DISK_NP_MISSING'];
+    $none = ['var' => ['SYS_ARRAY_SLOTS' => '0', 'mdState' => 'STARTED'], 'without' => ['parity', 'disk1']];
+    $main = '/Unraid meldet auf ⟦Main⟧ etwas zum Start/';
+    $read = '/Ist sie defekt oder absichtlich nicht dort, lies auf ⟦Main⟧/';
+    $cases = [              // [disks.ini, and the rest, [may be there, has to stand there], … with disk1 waiting for the restart: may the server be restarted, null: not asked]
+        'nothing' => [[], [], ['yes', HIPPO_PAIRS_SAYS['yes']], true],
+        'parity is missing' => [['parity' => $gone], ['var' => ['mdState' => 'DISABLE_DISK']], ['', $read], false],
+        'parity is shut off' => [['parity' => ['status' => 'DISK_DSBL']], [], ['yes', HIPPO_PAIRS_SAYS['yes']], true],
+        'parity is built anew' => [['parity' => ['status' => 'DISK_INVALID']], ['var' => ['mdResyncAction' => 'recon P']], ['if', '/baut Unraid Parität wieder auf/'], true],
+        'parity is new' => [['parity' => ['status' => 'DISK_NEW']], ['var' => ['mdState' => 'NEW_ARRAY']], ['', $main], true],
+        'another parity disk' => [['parity' => ['id' => 'MODEL_OTHER', 'status' => 'DISK_WRONG']], ['var' => ['mdState' => 'RECON_DISK']], ['', $read], false],
+        'disk1 is missing, and parity stands in' => [['disk1' => $gone], ['var' => ['mdState' => 'DISABLE_DISK']], ['', '/Die Parität springt für sie ein/'], null],
+        '… and no parity disk works' => [['disk1' => $gone, 'parity' => ['status' => 'DISK_DSBL']], ['var' => ['mdState' => 'DISABLE_DISK']], ['', '/Ohne gültige Parität fehlen ihre Dateien/'], null],
+        '… and Unraid says it in another word' => [['disk1' => $gone], ['var' => ['mdState' => 'ERROR:TOO_MANY_MISSING_DISKS']], ['', $read], null],
+        'disk1 was replaced' => [['disk1' => ['id' => 'MODEL_OTHER', 'status' => 'DISK_WRONG']], ['var' => ['mdState' => 'RECON_DISK']], ['', '/Hast du sie absichtlich ersetzt, stimmt das so/'], null],
+        '… and no parity disk works, with the other' => [['disk1' => ['id' => 'MODEL_OTHER', 'status' => 'DISK_WRONG'], 'parity' => ['status' => 'DISK_DSBL']], ['var' => ['mdState' => 'RECON_DISK']], ['', $read], null],
+        'disk1 is shut off, and no parity disk works' => [['disk1' => ['status' => 'DISK_DSBL'], 'parity' => ['status' => 'DISK_DSBL']], [], ['', $main], null],
+        'the pool\'s second disk is missing' => [['tank2' => $two], [], ['', $read], false],
+        'the pool\'s second disk is new' => [['tank2' => ['id' => 'MODEL_NEW', 'idSb' => '', 'device' => 'sdx', 'status' => 'DISK_NEW'] + $two], [], ['', $main], null],
+        'Unraid calls the pool\'s disk new, and it gives no answer' => [['tank' => ['status' => 'DISK_NEW']], ['mute' => 'sdh'], ['', $main], false],
+        'Unraid announces a rebuild, and every place looks well' => [[], ['var' => ['mdResyncAction' => 'recon D1']], ['', $main], true],
+        'Unraid announces a clearing, and every place looks well' => [[], ['var' => ['mdResyncAction' => 'clear']], ['', $main], true],
+        'Unraid would check the parity' => [[], ['var' => ['mdResyncAction' => 'check P']], ['yes', HIPPO_PAIRS_SAYS['yes']], true],
+        'pools alone, and Unraid\'s word for the array is STARTED' => [[], $none, ['yes', HIPPO_PAIRS_SAYS['yes']], null],
+        'pools alone, and it starts' => [[], ['var' => ['fsState' => 'Starting'] + $none['var']] + $none, ['', '/Das Array startet oder stoppt gerade/'], null],
+        'an array, and that word' => [[], ['var' => ['mdState' => 'STARTED']], ['', '/Das Array startet oder stoppt gerade/'], null],
+        'no place for an array, and yet a disk in one' => [[], ['var' => $none['var']], ['', '/Das Array startet oder stoppt gerade/'], null],
+    ];
+    $s = new HippoPairs([]);
+    try {
+        $states = [];
+        foreach ($cases as $what => [$ini, $more, , $again]) {
+            foreach ($again === null ? ['well'] : ['well', 'lag'] as $disk1) {
+                $o = $s->back('stopped');
+                hippoPairMake($o, 'disk1', $disk1, false);
+                foreach ($ini as $name => $d) {
+                    $o->ini[$name] = $d + ($o->ini[$name] ?? []);
+                }
+                isset($more['mute']) && $o->b->say[$more['mute']] = ['start' => [1, '']] + ($o->b->say[$more['mute']] ?? []);
+                $o->ini = array_diff_key($o->ini, array_flip($more['without'] ?? []));
+                $o->var = ($more['var'] ?? []) + $o->var;
+                $o->again();
+                $o->job('look');
+                $states[$disk1 === 'lag' ? "$what, and disk1 waits for the restart" : $what] = ['v' => 1, 'time' => time(), 'stopped' => true, 'op' => hippoOpState($GLOBALS['hippoPaths'])];
+            }
+        }
+    } finally {
+        $s->close();
+    }
+    $tmp = hardeningTmp('hippo-more-page');
+    $page = hippoAdvicePage($tmp, $states, 'de');
+    exec('rm -rf ' . escapeshellarg($tmp));
+    same('hippo more places: every one was drawn', array_keys($states), array_keys($page));
+    foreach ($cases as $what => [, , [$may, $has], $again]) {
+        $texts = $page[$what]['table'] ?? [];
+        same("hippo more places: $what: a yes · only if it is meant · the sentence", [$may === 'yes', $may === 'if', true], [(bool) preg_grep(HIPPO_PAIRS_SAYS['yes'], $texts), (bool) preg_grep(HIPPO_PAIRS_SAYS['if'], $texts), (bool) preg_grep($has, $texts)]);
+        str_contains($has, 'startet oder stoppt') || same("hippo more places: $what: a way out", [], hippoPairOut($page[$what] ?? [], false, false));
+        if ($again !== null) {
+            $texts = $page["$what, and disk1 waits for the restart"] ?? ['table' => []];
+            same("hippo more places: $what, and disk1 waits for the restart: restart · a yes", [$again, false], [(bool) preg_grep(HIPPO_PAIRS_SAYS['restart'], $texts['table']), (bool) preg_grep(HIPPO_PAIRS_SAYS['yes'], $texts['table'])]);
+            same("hippo more places: $what, and disk1 waits for the restart: a way out", [], hippoPairOut($texts, false, false));
+        }
+    }
+}
+
+/** With the array running: a good table that leads to nothing, and a partition missing that the server may start from, each speak against a restart; and how old what the web side hands out is, it says */
+function testHippoRestartRuns(): void
+{
+    $row = fn (array $e = [], array $d = [], array $x = []): array => ['tank' => $x + ['state' => 'ok', 'cant' => null, 'head' => null, 'mute' => false, 'd' => $d + ['place' => 'pool', 'mates' => 1, 'status' => 'DISK_OK', 'numErrors' => '0'],
+        'e' => $e + ['ran' => true, 'uuid' => '12', 'table' => ['parts' => [[1, 32768, 100], [2, 65536, 100]]], 'proof' => ['own' => 'whole', 'fits' => true, 'moved' => false, 'torn' => false, 'newer' => false]]]];
+    $less = ['new' => ['leads' => 'same', 'lost' => [[2, 65536, 100]]]];
+    foreach ([
+        'all is well' => [$row(), []], 'its table leads to nothing' => [$row(['proof' => ['own' => 'no', 'fits' => true, 'moved' => false]]), ['stuck']], 'its file system\'s mark is gone' => [$row(['proof' => ['own' => 'bare', 'fits' => true, 'moved' => false]]), ['stuck']],
+        'a partition is missing, and the server starts from this disk' => [$row($less + ['boots' => true], [], ['state' => 'alike']), ['stuck']], 'a partition is missing, and it starts from another' => [$row($less, [], ['state' => 'alike']), []],
+        'Unraid counts errors on it: every examination leaves it out' => [$row([], ['numErrors' => '1']), ['stuck']], '… and nobody has examined it' => [$row(['ran' => false], ['numErrors' => '1'], ['state' => 'none']), ['stuck']],
+        'nobody has examined it' => [$row(['ran' => false], [], ['state' => 'none']), ['exam']], 'it gave no answer last time' => [$row([], [], ['mute' => true]), ['exam', 'stuck']], 'no proof of it is in the record' => [$row(['proof' => null]), ['exam']],
+        'Unraid has shut it off' => [$row([], ['place' => 'data', 'status' => 'DISK_DSBL'], ['mute' => true]), []], '… and its table is gone' => [$row([], ['place' => 'data', 'status' => 'DISK_DSBL'], ['state' => 'gone']), []], 'it is built anew' => [$row([], ['place' => 'data', 'status' => 'DISK_INVALID'], ['cant' => 'placed']), ['stuck']],
+        'its table is gone: its own board says what to do' => [$row([], [], ['state' => 'gone']), []], 'a parity disk with errors' => [$row([], ['place' => 'parity', 'numErrors' => '3']), []],
+    ] as $what => [$now, $way]) {
+        $first = hippoRestartRuns($now);
+        same("hippo restart: $what: may the server be restarted, what is to be done", [in_array($what, ['all is well', 'a partition is missing, and it starts from another', 'Unraid has shut it off', 'a parity disk with errors'], true), $way], [$first === [], hippoRestartWay($now, $first)]);
+    }
+    $run = hardeningTmp('hippo-age');
+    mkdir("$run/hippocrash-op", 0700, true);
+    file_put_contents("$run/hippocrash-op/state.json", json_encode(['v' => 1, 'time' => time() - 7, 'disks' => [], 'job' => null]));
+    file_put_contents("$run/web.php", '<?php require ' . var_export(OFFICE_DIR . '/src/bootstrap.php', true) . '; require_once ' . var_export(OFFICE_DIR . '/src/hippocrash-stopped.php', true)
+        . '; echo json_encode(officeHippoStoppedState(["running" => false, "no_data" => ["array" => "Stopped"]], ' . var_export($run, true) . ')["age"] ?? null);');
+    $age = json_decode((string) shell_exec('OFFICE_RUN_DIR=' . escapeshellarg($run) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$run/web.php") . ' 2>/dev/null'), true);
+    check('hippo restart: the page hears how old the answer is', is_int($age) && $age >= 7 && $age < 12, json_encode($age));
+    hardeningRm($run);
+}
+
 /** Every place of disks.ini, as Unraid writes it: what the start would change there. Only a place where all is as Unraid expects it, or that is empty and meant to be, says nothing */
 function testHippoPlaces(): void
 {
@@ -361,7 +502,7 @@ function testHippoPlaces(): void
     $place = function (string $name, string $type, string $id, string $due, string $status, string $parity = 'DISK_OK') use ($tmp): ?string {
         $one = fn (string $n, string $t, string $i, string $d, string $s): string => "[\"$n\"]\nname=\"$n\"\ntype=\"$t\"\ndevice=\"" . ($i === '' ? '' : 'sdx') . "\"\nid=\"$i\"\nidSb=\"$d\"\nstatus=\"$s\"\n";
         file_put_contents("$tmp/disks.ini", $one('parity', 'Parity', 'P', 'P', $parity) . $one($name, $type, $id, $due, $status) . $one('flash', 'Flash', 'F', '', 'DISK_OK'));
-        return implode(' ', array_column(array_filter(hippoOpPlaces(['disks_ini' => "$tmp/disks.ini"], ['A' => ['name' => 'disk1'], 'B' => ['name' => 'disk2']]), fn (array $x): bool => $x['name'] === $name), 'how')) ?: null;
+        return implode(' ', array_column(array_filter(hippoOpPlaces(['disks_ini' => "$tmp/disks.ini", 'var_ini' => "$tmp/var.ini"], ['A' => ['name' => 'disk1'], 'B' => ['name' => 'disk2']]), fn (array $x): bool => $x['name'] === $name), 'how')) ?: null;
     };
     foreach ([
         'as it was' => ['Data', 'A', 'A', 'DISK_OK', null], 'empty, and meant to be' => ['Data', '', '', 'DISK_NP', null],
@@ -382,7 +523,7 @@ function testHippoPlaces(): void
     foreach (['it is not there' => null, 'it is empty' => '', 'the boot drive alone' => "[\"flash\"]\nname=\"flash\"\ntype=\"Flash\"\nid=\"F\"\nstatus=\"DISK_OK\"\n"] as $what => $text) {
         @unlink("$tmp/disks.ini");
         $text === null || file_put_contents("$tmp/disks.ini", $text);
-        $places = hippoOpPlaces(['disks_ini' => "$tmp/disks.ini"], []);
+        $places = hippoOpPlaces(['disks_ini' => "$tmp/disks.ini", 'var_ini' => "$tmp/var.ini"], []);
         same("hippo places: disks.ini: $what: nobody knows what the start would change, so it is no yes", ['main', ['do' => 'main']], [$places[0]['how'] ?? null, hippoMayStart([], [], $places, 'STOPPED', true)]);
     }
     same('hippo places: a new one, and no parity that would have to be kept right: Unraid empties nothing, and what it does he can\'t say', 'main', $place('disk1', 'Data', 'N', '', 'DISK_NEW', 'DISK_NP_DSBL'));

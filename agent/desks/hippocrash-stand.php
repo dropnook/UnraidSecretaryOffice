@@ -241,22 +241,40 @@ function hippoRestartFirst(array $disks): array
 
 /**
  * … asked with the array running: every disk by what the last examination found on it ($now: hippoFileNow()). Not sure: nobody has examined it, or only an older version, or it didn't answer then · its file system or its key area
- * wasn't found · a partition is missing that the server may start from · Unraid is building it anew
+ * wasn't found · a partition is missing that the server may start from · Unraid counts errors on it. One that Unraid has shut off is no reason against it: parity stands in for it, before and after.
+ * Where the answer isn't the one with the array stopped (hippoRestartStops()), it has its reason: one he never examined, or only an older version — while the array runs one click settles it, and with the array stopped he looks for
+ * himself, and where he has no record there is no examination to wait for, so that is said and no more; one that is being built anew — that runs, and a restart would break it off, while with the array stopped it stands still already
  */
 function hippoRestartRuns(array $now): array
 {
     return hippoRestartFirst(array_map(function (string|int $name, array $x): array {
         $e = $x['e'];
         $well = fn (): bool => $e !== null && !empty($e['ran']) && !$x['mute'] && in_array($x['head'], [null, 'half'], true) && !(hippoLacks($e) !== [] && !empty($e['boots'])) && ($e['table'] === null || hippoProofLess($e, (array) ($e['proof'] ?? ['unread' => true]), max((int) $x['d']['mates'], (int) ($e['mates'] ?? 1)) < 2) === null);
-        return ['name' => (string) $name, 'state' => $x['state'], 'sure' => $x['cant'] !== 'placed' && ($x['d']['place'] === 'parity' || $well())];
+        $off = $x['d']['place'] === 'data' && ($x['d']['status'] ?? '') === 'DISK_DSBL';
+        return ['name' => (string) $name, 'state' => $x['state'], 'sure' => $x['d']['place'] === 'parity' || $off || $x['cant'] !== 'placed' && !hippoExamOut($x['d']) && $well()];
     }, array_keys($now), $now));
+}
+
+/**
+ * … and what is to be done about those that come first ($first: hippoRestartRuns()), beside the board each may have of its own. exam: an examination may settle it — never said of a disk that every examination leaves out (hippoExamOut()) ·
+ * stuck: it may not, and nothing else on the page helps: the forum, with the diagnostics
+ */
+function hippoRestartWay(array $now, array $first): array
+{
+    $of = array_map(function (string $n) use ($now): array {
+        $x = $now[$n];
+        $calm = $x['head'] === null && in_array($x['state'], ['ok', 'lag', 'alike', 'none', 'asked'], true);
+        $exam = $calm && !hippoExamOut($x['d']) && $x['cant'] !== 'placed' && ($x['mute'] || empty($x['e']['ran']) || !isset($x['e']['proof']) || in_array($x['state'], ['none', 'asked'], true));
+        return ['exam' => $exam, 'stuck' => $calm && (!$exam || $x['mute'])];
+    }, $first);
+    return array_keys(array_filter(['exam' => in_array(true, array_column($of, 'exam'), true), 'stuck' => in_array(true, array_column($of, 'stuck'), true)]));
 }
 
 /** … and with it stopped: by the last look. One Unraid has its own word for (hippoOpPlaces()) is lost by no restart, unless it isn't the disk that belongs there; nor is one he never examined — that he says besides. $rows: hippoOpState()'s disks */
 function hippoRestartStops(array $rows, array $places): array
 {
     $there = array_column($places, 'how', 'name');
-    return [...hippoRestartFirst(array_map(fn (array $r): array => ['name' => $r['name'], 'state' => in_array(hippoStartSays($r, isset($there[$r['name']])), ['well', 'none'], true) ? 'ok' : $r['state'], 'sure' => true], $rows)),
+    return [...hippoRestartFirst(array_map(fn (array $r): array => ['name' => $r['name'], 'state' => in_array(hippoStartSays($r, $there[$r['name']] ?? ''), ['well', 'none'], true) ? 'ok' : $r['state'], 'sure' => true], $rows)),
             ...array_map('strval', array_keys(array_intersect($there, ['absent', 'swapped'])))];
 }
 
@@ -273,6 +291,7 @@ function hippoRestartStops(array $rows, array $places): array
  *   unsure   he couldn't look at this one: what only the user can know decides, and that is said
  *   wanted   Unraid changes something then, and that may be just what the user wants. what: {empties | emulated | rebuilds: names}
  *   main     Unraid says something about the start that he can't put into words: to be read there first
+ * else, beside missing, swapped, absent and later: what is to be done when that isn't possible, or not meant (hippoStartElse())
  *   start    yes. pools: one that is ill, or that he couldn't look at, can't be mounted then, and nothing is written to it — as long as nobody presses «Format» there · none: he never examined these, and says so
  * $rows: hippoOpState()'s disks, $away: its `away`, $places: hippoOpPlaces(), $md: Unraid's own word for the array (mdState), $bad: the operation that went wrong and nobody looked at since (hippoOpBad()): broken off — he looks first; else
  * its disk comes first, however well it seems. $job: wait, or look — his last one was ended before it could say how the disks are; $on: the disk it was about
@@ -283,9 +302,9 @@ function hippoMayStart(array $rows, array $away, array $places, string $md, bool
     foreach ($places as $x) {
         $how[$x['how']][] = $x['name'];
     }
-    $there = array_column($places, 'place', 'name');
+    $there = array_column($places, null, 'name');
     foreach ($rows as $r) {
-        $of[hippoStartSays($r, isset($there[$r['name']]))][] = $r['name'];
+        $of[hippoStartSays($r, $there[$r['name']]['how'] ?? '')][] = $r['name'];
     }
     $proven = [
         $job === null && $looked && $bad === null,                          // no job runs, none was broken off, and he has looked since the array was stopped
@@ -301,20 +320,22 @@ function hippoMayStart(array $rows, array $away, array $places, string $md, bool
     $ill = [...array_column($away, 'name'), ...array_column(array_filter($rows, fn (array $r): bool => !empty($r['hurt'])), 'name')];
     $own = fn (string $n): array => array_filter($rows, fn (array $r): bool => $r['name'] === $n && ($r['state'] === 'changed' || $r['cant'] === 'proof' && $r['state'] === 'mark')) ? ['own' => true] : [];
     $first = hippoRestartStops($rows, $places);
+    $unseen = array_column(array_filter($rows, fn (array $r): bool => $r['state'] === 'none' && !isset($there[$r['name']])), 'name');
+    $else = fn (string $n): array => ['else' => [hippoStartElse($places, $there[$n], $proven[0] && $proven[2] && $proven[3], $md)]];
     return match (true) {
         $job === 'wait' => ['do' => 'wait'],
         !empty($bad['broken']) => ['do' => 'look', 'name' => $bad['name']],
         $job !== null => ['do' => 'look', 'name' => $on],
         !$looked => ['do' => 'look'] + ($ill ? ['name' => $ill[0]] : []),
-        $away !== [] => ['do' => 'missing', 'name' => $away[0]['name']],
+        $away !== [] => ['do' => 'missing', 'name' => $away[0]['name'], 'else' => ['stuck']],
         $bad !== null => ['do' => 'first', 'name' => $bad['name']],
         ($x = $name('look')) !== null => ['do' => 'look'] + $x,
         ($x = $name('operate', 'sheet', 'held')) !== null => ['do' => 'first'] + $x,
         ($x = $name('new')) !== null => ['do' => 'new'] + $x,
         ($x = $name('ask')) !== null => ['do' => 'ask'] + $x + $own($x['name']),
-        ($x = $name('swapped') ?? $name('absent')) !== null => ['do' => isset($how['swapped']) ? 'swapped' : 'absent'] + $x + ($there[$x['name']] === 'pool' ? ['pool' => true] : []),
-        isset($of['restart']) => $first === [] ? ['do' => 'restart', 'none' => $besides['none']] : ['do' => 'later', 'name' => $first[0]],
-        ($x = $name('unsure')) !== null => ['do' => 'unsure'] + $x,
+        ($x = $name('swapped') ?? $name('absent')) !== null => ['do' => isset($how['swapped']) ? 'swapped' : 'absent'] + $x + ($there[$x['name']]['place'] === 'pool' ? ['pool' => true] : []) + $else($x['name']) + $besides,
+        isset($of['restart']) => $first === [] ? ['do' => 'restart', 'none' => $unseen] : ['do' => 'later', 'name' => $first[0], 'else' => ['stuck']],
+        ($x = $name('unsure')) !== null && $wanted === $how => ['do' => 'unsure'] + $x,       // (what Unraid has to say comes before «start it if all was well»)
         $all($wants) => ['do' => 'wanted', 'what' => $wanted] + $besides,
         !$proven[1] => ['do' => 'main'],
         $all($proven) => ['do' => 'start'] + $besides,
@@ -322,14 +343,35 @@ function hippoMayStart(array $rows, array $away, array $places, string $md, bool
     };
 }
 
-/** What one disk says of starting the array: `well`, or in whose place of hippoMayStart() it stands. $place: Unraid itself has something to say about its place (hippoOpPlaces()), and that is asked there — unless something is known to be wrong with the disk */
-function hippoStartSays(array $r, bool $place = false): string
+/**
+ * A disk is missing, or another one is in its place, and that is meant, or can't be helped: what then. $x: its place (hippoOpPlaces()), $calm: nothing else speaks against the start.
+ *   parity  Unraid starts without it, and parity stands in for it · meant  Unraid builds its files anew on the other one — both only where this is all there is, and Unraid says just that (mdState)
+ *   files   without a working parity disk its files are missing then · read  whatever Unraid makes of it stands on its own page · stuck  something else speaks against the start as well: the forum
+ */
+function hippoStartElse(array $places, array $x, bool $calm, string $md): string
 {
+    return match (true) {
+        !$calm => 'stuck',
+        count($places) > 1 => 'read',
+        $x['how'] === 'absent' && ($x['parity'] ?? null) === false => 'files',
+        $x['how'] === 'absent' && ($x['parity'] ?? null) === true && $md === 'DISABLE_DISK' => 'parity',
+        $x['how'] === 'swapped' && ($x['parity'] ?? null) === true && $md === 'RECON_DISK' => 'meant',
+        default => 'read',
+    };
+}
+
+/**
+ * What one disk says of starting the array: `well`, or in whose place of hippoMayStart() it stands. $how: what Unraid does at its place then (hippoOpPlaces()). Where it empties it, builds it anew or does without it, that is asked there —
+ * unless something is known to be wrong with the disk. Any other word of Unraid's makes no disk well that he couldn't read
+ */
+function hippoStartSays(array $r, string $how = ''): string
+{
+    $place = in_array($how, ['empties', 'emulated', 'rebuilds'], true);
     $alone = $r['place'] === 'pool' && $r['mates'] < 2;             // (what a pool of several makes of a start without this one nobody has tried)
     $cant = (string) $r['cant'];
     return match ($r['state']) {
         'ok', 'alike' => 'well',
-        'none' => $alone || $place ? 'well' : 'none',
+        'none' => $alone || $how !== '' ? 'well' : 'none',
         'unseen' => 'look',
         'lag' => 'restart',
         'gone', 'changed', 'mark' => ['wait' => $place ? 'well' : null, 'operate' => 'operate', 'again' => 'operate', 'sheet' => 'sheet'][$r['todo'] ?? ''] ?? ($cant === 'new' ? 'new' : ($alone ? 'pool' : 'ask')),

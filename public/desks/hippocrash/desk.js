@@ -390,6 +390,7 @@ function caseBox(p, c, top, flat) {
     under('@exam_more', examButton('small'));
     under('@exam_ask', examButton('small'));
     under('@lag', ...opAuto().map((x) => el('span', '', x)));
+    under('@lag_stuck', forumButton(), linkButton(T('board.diag'), '/Tools/Diagnostics'));
     under('@why_first', whyButton(p, c));
     toSheet(c, s.at, steps);
     under(s.at.diag !== undefined ? 'diag' : '@diag_too', linkButton(T('board.diag'), '/Tools/Diagnostics'));
@@ -2036,7 +2037,7 @@ let tableAgain = 0;
 let tableAsked = 0;                // ms: a click just left for the night shift — until its job is seen
 let tableHeard = 0;                // ms: how old what the page shows is — the night shift keeps it fresh every few seconds
 let tableQuiet = 0;
-const TABLE_QUIET = 15000;
+const TABLE_QUIET = 20000;          // (he is asked every 10 s, and what he says is 5 s old at most: a healthy server never comes near it)
 /** Nobody has answered for a while: nothing that stood here is a yes any more, and nobody takes a click */
 const opSilent = () => !!table && Date.now() - tableHeard >= TABLE_QUIET;
 const opDisks = () => (table && Array.isArray(table.disks) ? table.disks : []).filter((d) => d && typeof d.name === 'string');
@@ -2259,16 +2260,17 @@ const opTop = () => (opWorks() ? [] : ops().filter((o) => o.last && (o.holds ? (
 /** What comes next, in a sentence: a step of an operation, or whether the array may be started (agent: hippoMayStart()). A word this page doesn't know is no yes */
 function nextText(s) {
   const all = [...opDisks(), ...filed()];
-  const at = (name) => placeName(all.find((d) => d.name === name) || { name });
+  const at = (name) => placeName(all.find((d) => d.name === name) || { name, place: /^disk\d+$/.test(name) ? 'data' : /^parity\d*$/.test(name) ? 'parity' : '' });
   const some = (key, names) => (Array.isArray(names) && names.length ? [T(`op.next.${key}`, { names: Office.namesSome(names.map(at)), n: names.length })] : []);
   const key = s.do === 'ask' && s.own ? 'ask_own' : s.do === 'swapped' && s.pool ? 'swapped_pool' : Office.has(`${ID}.op.next.${s.do}`) ? s.do : 'unknown';
   const name = s.name ? at(s.name) : '';
   return [...Object.entries(s.what || {}).flatMap(([how, names]) => some(how, names)), !table && key === 'later' ? T('board.lag_later', { first: name }) : T(`op.next.${key}`, { name, ...(key === 'ask_own' ? { ok: T('file.mine') } : {}) }),
-    ...some('pools', s.pools), ...some('start_none', s.none), ...(key === 'restart' ? opAuto() : [])].join(' ');
+    ...(s.else || []).map((x) => T(x === 'exam' ? 'board.exam_more' : `op.next.else_${x}`)), ...some('pools', s.pools), ...some('start_none', s.none), ...(key === 'restart' ? opAuto() : [])].join(' ');
 }
-/** … and where that is done: the forum, Unraid's own page */
+/** … and where that is done: the forum, Unraid's own page, an examination */
 function nextAct(s) {
-  const to = [...(['ask', 'new', 'unknown'].includes(s.do) || !Office.has(`${ID}.op.next.${s.do}`) || (s.none || []).length ? [forumButton()] : []), ...(['absent', 'swapped', 'wanted', 'main'].includes(s.do) ? [linkButton(T('board.main'), '/Main')] : []), ...(s.do === 'examine' ? [examButton('small')] : [])];
+  const or = (x) => (s.else || []).includes(x);
+  const to = [...(or('stuck') || ['ask', 'new', 'unknown'].includes(s.do) || !Office.has(`${ID}.op.next.${s.do}`) || (s.none || []).length ? [forumButton()] : []), ...(or('stuck') ? [linkButton(T('board.diag'), '/Tools/Diagnostics')] : []), ...(['absent', 'swapped', 'wanted', 'main'].includes(s.do) ? [linkButton(T('board.main'), '/Main')] : []), ...(s.do === 'examine' || or('exam') ? [examButton('small')] : [])];
   const row = to.length ? el('div', 'hc-act') : null;
   if (row) row.append(...to);
   return row;

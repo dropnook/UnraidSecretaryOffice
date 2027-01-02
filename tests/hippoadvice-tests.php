@@ -13,7 +13,7 @@ const HIPPO_SAYS = [
     'board.back_op' => 'operate', 'op.to' => 'operate', 'op.go' => 'operate', 'file.todo.operate' => 'operate', 'sheet.op' => 'operate', 'op.next.first' => 'this-first',
     'board.back' => 'sheet', 'op.by_sheet' => 'sheet', 'file.todo.sheet' => 'sheet',
     'board.ask' => 'forum', 'op.by_forum' => 'forum', 'file.todo.forum' => 'forum', 'op.next.ask' => 'forum', 'op.next.ask_own' => 'forum-unless-mine', 'op.next.new' => 'forum', 'sheet.ask' => 'forum',
-    'op.next.start' => 'start', 'op.next.pools' => 'never-format', 'op.next.absent' => 'connect-first', 'op.next.swapped' => 'would-overwrite', 'op.next.swapped_pool' => 'would-overwrite', 'op.next.empties' => 'this-is-what-it-does', 'op.next.emulated' => 'this-is-what-it-does', 'op.next.rebuilds' => 'this-is-what-it-does', 'op.next.wanted' => 'start-if-meant', 'op.next.main' => 'read-main-first', 'op.next.later' => 'no-restart', 'op.undone_later' => 'no-restart', 'op.next.unknown' => 'ask-first', 'op.silent' => 'no-start', 'still_look' => 'nobody-looked', 'op.next.missing' => 'no-start', 'op.next.wait' => 'no-start', 'bubble.table_works' => 'no-start', 'still_works' => 'no-start', 'op.wait_long' => 'diagnostics-then-restart', 'op.next.unsure' => 'you-decide', 'op.next.start_none' => 'start-with-care', 'still_waits' => 'not-yet', 'still_unsure' => 'read-first',
+    'op.next.start' => 'start', 'op.next.pools' => 'never-format', 'op.next.absent' => 'connect-first', 'op.next.swapped' => 'would-overwrite', 'op.next.swapped_pool' => 'would-overwrite', 'op.next.empties' => 'this-is-what-it-does', 'op.next.emulated' => 'this-is-what-it-does', 'op.next.rebuilds' => 'this-is-what-it-does', 'op.next.wanted' => 'start-if-meant', 'op.next.main' => 'read-main-first', 'op.next.later' => 'no-restart', 'op.undone_later' => 'no-restart', 'op.next.unknown' => 'ask-first', 'op.next.else_parity' => 'start-without-it', 'op.next.else_meant' => 'start-if-replaced', 'op.next.else_files' => 'read-on-main', 'op.next.else_read' => 'read-on-main', 'op.next.else_stuck' => 'forum-when-stuck', 'board.lag_stuck' => 'forum-when-stuck', 'op.silent' => 'no-start', 'still_look' => 'nobody-looked', 'op.next.missing' => 'no-start', 'op.next.wait' => 'no-start', 'bubble.table_works' => 'no-start', 'still_works' => 'no-start', 'op.wait_long' => 'diagnostics-then-restart', 'op.next.unsure' => 'you-decide', 'op.next.start_none' => 'start-with-care', 'still_waits' => 'not-yet', 'still_unsure' => 'read-first',
     'op.next.files' => 'open-files', 'op.next.examine' => 'examine', 'op.next.parity' => 'parity', 'board.exam_more' => 'examine', 'board.exam_first' => 'examine', 'board.exam_ask' => 'examine-first', 'op.bad_runs' => 'examine-first', 'file.todo.examine' => 'examine-first', 'bubble.table_exam' => 'examine-first',
     'file.todo.wait' => 'wait', 'op.no.placed' => 'wait', 'op.broken' => 'look-again', 'op.half' => 'again-or-undo', 'op.undo_half' => 'forum', 'op.astray_do' => 'forum', 'op.broken_undo' => 'look-again', 'op.look_first' => 'look', 'op.next.look' => 'look', 'file.mine' => 'that-was-me', 'op.copy' => 'no-hurry',
     'bubble.table_case' => 'can-help', 'bubble.table_ready' => 'can-help', 'bubble.table_cant' => 'cannot-help', 'bubble.table' => 'nobody', 'op.none' => 'none-needed', 'bubble.ok' => 'nobody',
@@ -22,6 +22,7 @@ const HIPPO_SAYS = [
 const HIPPO_NEVER = [['restart', 'no-restart'], ['start', 'no-start'], ['start', 'this-first'], ['operate', 'forum'], ['operate', 'sheet'], ['sheet', 'forum'], ['start', 'forum'], ['restart', 'operate'], ['restart', 'this-first'], ['that-was-me', 'operate'], ['wait', 'operate'], ['start', 'look-again'], ['start', 'you-decide'], ['start', 'look'],
                      ['examine-first', 'operate'], ['examine-first', 'forum'], ['examine-first', 'sheet'], ['examine-first', 'cannot-help'], ['examine-first', 'can-help'], ['can-help', 'cannot-help'], ['can-help', 'forum'], ['can-help', 'sheet'], ['cannot-help', 'operate'], ['start', 'forum-unless-mine'],
                      ['start', 'not-yet'], ['start', 'read-first'], ['start', 'restart'], ['not-yet', 'start-but-never-format'],
+                     ['start', 'start-without-it'], ['start', 'start-if-replaced'], ['start', 'read-on-main'], ['start', 'forum-when-stuck'], ['restart', 'forum-when-stuck'], ['start-without-it', 'this-first'], ['start-if-replaced', 'this-first'], ['start-without-it', 'no-restart'], ['start-if-replaced', 'no-restart'],
                      ['start', 'ask-first'], ['start', 'connect-first'], ['start', 'would-overwrite'], ['start', 'start-if-meant'], ['start', 'read-main-first'], ['start', 'this-is-what-it-does'], ['start', 'no-restart'], ['start-if-meant', 'restart'], ['start-if-meant', 'this-first'], ['start-if-meant', 'not-yet'],
                      ['start-but-never-format', 'no-start'], ['start-but-never-format', 'this-first'], ['start-but-never-format', 'restart'], ['start-with-care', 'no-start'], ['start-with-care', 'this-first'], ['nobody', 'connect-first'], ['nobody', 'would-overwrite'], ['nobody', 'start-if-meant'], ['nobody', 'read-main-first'],
                      ['nobody', 'operate'], ['nobody', 'forum'], ['nobody', 'sheet'], ['nobody', 'this-first'], ['nobody', 'no-start'], ['nobody', 'you-decide'], ['nobody', 'forum-unless-mine'], ['nobody', 'examine-first'], ['nobody', 'again-or-undo'], ['nobody', 'that-was-me'],
@@ -141,6 +142,48 @@ const HIPPO_START = [
         'it' => 'Dr. Hippocrash non ha ancora guardato i tuoi dischi da quando l\'array è fermo.',
         'fr' => 'Dr. Hippocrash n\'a pas encore regardé tes disques depuis l\'arrêt de l\'array.',
         'es' => 'Dr. Hippocrash aún no ha mirado tus discos desde que se detuvo el array.',
+    ],
+    'op.next.else_parity' => [
+        'en' => 'If it is broken or left out on purpose, you can start on ⟦Main⟧ all the same: parity stands in for it.',
+        'de' => 'Ist sie defekt oder absichtlich draussen, kannst du auf ⟦Main⟧ trotzdem starten: Die Parität springt für sie ein.',
+        'it' => 'Se è guasto o lo hai tolto di proposito, puoi avviare lo stesso da ⟦Main⟧: la parità lo sostituisce.',
+        'fr' => 'S\'il est en panne ou retiré exprès, tu peux quand même démarrer depuis ⟦Main⟧ : la parité le remplace.',
+        'es' => 'Si está averiado o lo has quitado a propósito, puedes iniciar igualmente en ⟦Main⟧: la paridad lo sustituye.',
+    ],
+    'op.next.else_files' => [
+        'en' => 'If it is broken or left out on purpose: without a valid parity its files are missing then. Read on ⟦Main⟧ what Unraid does at the start.',
+        'de' => 'Ist sie defekt oder absichtlich draussen: Ohne gültige Parität fehlen ihre Dateien dann. Lies auf ⟦Main⟧, was Unraid beim Start tut.',
+        'it' => 'Se è guasto o lo hai tolto di proposito: senza una parità valida mancheranno i suoi file. Leggi in ⟦Main⟧ che cosa fa Unraid all\'avvio.',
+        'fr' => 'S\'il est en panne ou retiré exprès : sans parité valide, ses fichiers manqueront. Lis sur ⟦Main⟧ ce que fait Unraid au démarrage.',
+        'es' => 'Si está averiado o lo has quitado a propósito: sin una paridad válida faltarán sus archivos. Lee en ⟦Main⟧ qué hace Unraid al iniciar.',
+    ],
+    'op.next.else_meant' => [
+        'en' => 'If you replaced it on purpose, that is right: start on ⟦Main⟧, and Unraid rebuilds its content on the new one.',
+        'de' => 'Hast du sie absichtlich ersetzt, stimmt das so: Starte auf ⟦Main⟧, und Unraid baut ihren Inhalt auf der neuen wieder auf.',
+        'it' => 'Se lo hai sostituito di proposito, va bene così: avvia da ⟦Main⟧ e Unraid ricostruisce il suo contenuto su quello nuovo.',
+        'fr' => 'Si tu l\'as remplacé exprès, c\'est normal : démarre depuis ⟦Main⟧, et Unraid reconstruit son contenu sur le nouveau.',
+        'es' => 'Si lo has sustituido a propósito, es correcto: inicia en ⟦Main⟧ y Unraid reconstruye su contenido en el nuevo.',
+    ],
+    'op.next.else_read' => [
+        'en' => 'If it is broken or not there on purpose, read on ⟦Main⟧ what Unraid does at the start.',
+        'de' => 'Ist sie defekt oder absichtlich nicht dort, lies auf ⟦Main⟧, was Unraid beim Start tut.',
+        'it' => 'Se è guasto o manca di proposito, leggi in ⟦Main⟧ che cosa fa Unraid all\'avvio.',
+        'fr' => 'S\'il est en panne ou absent exprès, lis sur ⟦Main⟧ ce que fait Unraid au démarrage.',
+        'es' => 'Si está averiado o no está ahí a propósito, lee en ⟦Main⟧ qué hace Unraid al iniciar.',
+    ],
+    'op.next.else_stuck' => [
+        'en' => 'If that gets you no further, save the diagnostics and ask in the Unraid forum.',
+        'de' => 'Kommst du so nicht weiter, sichere die Diagnose und frag im Unraid-Forum.',
+        'it' => 'Se così non vai avanti, salva la diagnostica e chiedi nel forum di Unraid.',
+        'fr' => 'Si tu n\'avances pas ainsi, enregistre le diagnostic et demande sur le forum Unraid.',
+        'es' => 'Si así no avanzas, guarda el diagnóstico y pregunta en el foro de Unraid.',
+    ],
+    'board.lag_stuck' => [
+        'en' => 'If that gets you no further, save the diagnostics and ask in the Unraid forum.',
+        'de' => 'Kommst du so nicht weiter, sichere die Diagnose und frag im Unraid-Forum.',
+        'it' => 'Se così non vai avanti, salva la diagnostica e chiedi nel forum di Unraid.',
+        'fr' => 'Si tu n\'avances pas ainsi, enregistre le diagnostic et demande sur le forum Unraid.',
+        'es' => 'Si así no avanzas, guarda el diagnóstico y pregunta en el foro de Unraid.',
     ],
     'op.next.wait' => [
         'en' => 'Don\'t start the array yet: I am not done.',
@@ -265,14 +308,16 @@ globalThis.setTimeout = (f) => { later.push(f); return later.length; };
 let skip = 0;
 const realNow = Date.now;
 Date.now = () => realNow() + skip;
-let desk = null, parts = [], answer = null, stopped = false;
+let desk = null, parts = [], answer = null, stopped = false, hang = false, turns = 0;
+/** The buttons and links one can press there */
+const acts = (x) => { const l = []; walk(x, (y) => { if (['a', 'button'].includes(y.tag) && !y.disabled) l.push(y.textContent); }); return l; };
 const some = (l) => (l || []).join(', ');
 const own = {
   el, fmt: new Proxy({}, { get: (t, k) => (x) => `${String(k)}:${x}` }), scope: () => key(''), t: key('office.'), has: (k) => k.replace(/^hippocrash\./, '') in words, sentence: (t) => t, namesSome: some,
   sections: (o) => { parts = o.tiles; const box = el('div'); return { el: box, render() {}, mount() {}, pick() {}, note: () => ({}), active: () => '', places: () => [] }; },
   desk: (d) => { desk = d; }, desks: new Map([['hippocrash', { id: 'hippocrash', hired: true }]]), agent: { running: true }, config: {}, lang: 'en',
   deskHead: (d, o) => { const head = el('div'); head.append(typeof o.bubble === 'string' ? el('p', '', o.bubble) : o.bubble); return { head }; }, sectionHead: (title, text, ...more) => { const s = el('div'); s.append(...more.filter((x) => x && x.nodeType)); return s; }, place: (k, x) => x, pageFrom: (l, s) => s || '', withGreeting: (id, t) => t,
-  stillOpen: () => stopped, startedWithoutData: () => false, scheduleTile: () => ({ id: 'schedule' }), loadState: async (id, o, took) => took(answer), store: () => null, storeJson: () => null, filterBar: () => ({ el: el('div'), read: () => ({}), done() {}, reset() {} }), fits: () => true,
+  stillOpen: () => stopped, startedWithoutData: () => false, scheduleTile: () => ({ id: 'schedule' }), loadState: (id, o, took) => (hang ? new Promise(() => {}) : Promise.resolve().then(() => took(answer))), store: () => null, storeJson: () => null, filterBar: () => ({ el: el('div'), read: () => ({}), done() {}, reset() {} }), fits: () => true,
   keepInPlace: (x, f) => f(), places() {}, placesFrom() {}, pageHelp: () => el('div'), backupChip: () => el('span'), avatar: () => el('span'), subroute() {}, reveal() {},
 };
 globalThis.Office = new Proxy(own, { get: (t, k) => (k in t ? t[k] : () => el('div')) });
@@ -299,17 +344,21 @@ const open = (id) => {
     later = [];
     const [table, off, root] = await show('table');
     out[name] = { table };
-    if (stopped && read) {          // … and nobody answers any more: every timer of the page goes off, twice, and the clock is 16 seconds on
+    if (read) out[name].acts = acts(root);
+    if (stopped && read) {          // … and nobody answers any more: a question fails, or never comes back. 15 seconds later that may still be a healthy server, 20 seconds later nothing that stood there counts
       answer = { ok: false };
-      for (let i = 0; i < 2; i++) { skip += 8000; const run = later; later = []; run.forEach((f) => f()); await new Promise((r) => realTimeout(r, 0)); }
+      hang = turns++ % 2 === 1;
+      const go = async (ms) => { skip += ms; const run = later; later = []; run.forEach((f) => f()); await new Promise((r) => realTimeout(r, 0)); };
+      if (!hang) { await go(15500); out[name].soon = keys(root); }
+      await go(hang ? 20100 : 4600);
       out[name].silent = keys(root);
-      out[name].buttons = [];
-      walk(root, (x) => { if (x.tag === 'button' && !x.disabled) out[name].buttons.push(x.textContent); });
+      out[name].buttons = acts(root);
+      hang = false;
     }
     off();
     if (stopped) { stopped = false; own.agent.running = true; answer = { ok: false }; await show('').then((x) => x[1]()); continue; }
-    const [consult, off2] = await show('');
-    out[name] = { reception: keys((await desk.reception()).bubble), consult: read ? { ...consult, ...keys(open('patients')) } : [...new Set([...consult, ...keys(open('patients'))])], record: keys(open('file')), table };
+    const [consult, off2, ward] = await show('');
+    out[name] = { reception: keys((await desk.reception()).bubble), consult: read ? { ...consult, ...keys(open('patients')) } : [...new Set([...consult, ...keys(open('patients'))])], record: keys(open('file')), table, ...(read ? { acts: [...out[name].acts, ...acts(ward), ...acts(open('patients'))] } : {}) };
     let turn = null;
     const button = (k) => { turn = null; walk(parts.find((x) => x.id === 'file').section(), (x) => { if (x.tag === 'button' && x.textContent.includes(`‹${k}›`)) turn = x; }); return turn; };
     if (button('sheet.show')) { turn.onclick(); const paper = open('file'); out[name].sheet = keys(paper); const at = el('div'); walk(paper, (x) => { if (x.className === 'hc-sheet-disk') at.append(x); }); out[name].at_disk = keys(at); button('sheet.back').onclick(); }
@@ -338,7 +387,7 @@ function testHippoRules(): void
     $row = fn (string $name, string $state, ?string $todo = null, array $more = []): array => $more + ['name' => $name, 'state' => $state, 'todo' => $todo, 'cant' => null, 'place' => 'pool', 'mates' => 1];
     $ok = $row('disk1', 'ok');
     $may = fn (array $rows, array $away = [], bool $looked = true, ?array $bad = null, ?string $job = null, array $places = [], string $md = 'STOPPED'): array => hippoMayStart($rows, $away, $places, $md, $looked, $bad, $job);
-    $start = ['all is well' => [['do' => 'start', 'pools' => [], 'none' => []], [$ok]], 'nobody looked yet' => [['do' => 'look'], [$ok], [], false], 'an ill one is missing' => [['do' => 'missing', 'name' => 'disk9'], [$ok, $row('tank', 'gone', 'operate')], [['name' => 'disk9']]],
+    $start = ['all is well' => [['do' => 'start', 'pools' => [], 'none' => []], [$ok]], 'nobody looked yet' => [['do' => 'look'], [$ok], [], false], 'an ill one is missing' => [['do' => 'missing', 'name' => 'disk9', 'else' => ['stuck']], [$ok, $row('tank', 'gone', 'operate')], [['name' => 'disk9']]],
         'broken off' => [['do' => 'look', 'name' => 'tank'], [$ok], [], true, ['name' => 'tank', 'broken' => true]], 'half written' => [['do' => 'first', 'name' => 'tank'], [$ok], [], true, ['name' => 'tank', 'broken' => false]],
         'he can help with one' => [['do' => 'first', 'name' => 'tank'], [$row('cache', 'gone', 'sheet'), $row('tank', 'gone', 'operate')]], 'the sheet can' => [['do' => 'first', 'name' => 'cache'], [$row('disk1', 'gone', 'forum', ['place' => 'data']), $row('cache', 'gone', 'sheet')]],
         'somebody has one open, so he could not look' => [['do' => 'first', 'name' => 'tank'], [$ok, $row('tank', 'unknown', null, ['cant' => 'held_zfs'])]], 'an array disk nobody can help' => [['do' => 'ask', 'name' => 'disk2'], [$row('disk2', 'gone', 'forum', ['place' => 'data'])]],
@@ -346,13 +395,17 @@ function testHippoRules(): void
         'one of a pool of two' => [['do' => 'ask', 'name' => 'tank'], [$row('tank', 'gone', 'forum', ['mates' => 2])]], 'a pool\'s only disk' => [['do' => 'start', 'pools' => ['tank'], 'none' => []], [$ok, $row('tank', 'gone', 'forum')]],
         'the kernel has another table' => [['do' => 'restart', 'none' => []], [$row('disk1', 'lag', 'restart')]], 'Unraid builds one anew' => [['do' => 'wanted', 'what' => ['rebuilds' => ['disk1']], 'pools' => [], 'none' => []], [$row('disk1', 'gone', 'wait', ['place' => 'data'])], [], true, null, [['name' => 'disk1', 'place' => 'data', 'how' => 'rebuilds']]],
         'one came back, and nobody looked at it' => [['do' => 'look', 'name' => 'disk2'], [$ok, $row('disk2', 'unseen', null, ['place' => 'data'])]], 'one he never examined' => [['do' => 'start', 'pools' => [], 'none' => ['disk2']], [$ok, $row('disk2', 'none', null, ['place' => 'data'])]],
-        'the kernel has another table at one, and of another one he knows nothing' => [['do' => 'later', 'name' => 'disk2'], [$row('disk1', 'lag', 'restart'), $row('disk2', 'unknown', null, ['place' => 'data', 'cant' => 'errors'])]],
+        'the kernel has another table at one, and of another one he knows nothing' => [['do' => 'later', 'name' => 'disk2', 'else' => ['stuck']], [$row('disk1', 'lag', 'restart'), $row('disk2', 'unknown', null, ['place' => 'data', 'cant' => 'errors'])]],
         '… and another one he never examined' => [['do' => 'restart', 'none' => ['disk2']], [$row('disk1', 'lag', 'restart'), $row('disk2', 'none', null, ['place' => 'data'])]],
         'a good table, and the file system isn\'t there: fine if that was the user' => [['do' => 'ask', 'name' => 'disk2', 'own' => true], [$ok, $row('disk2', 'mark', 'forum', ['place' => 'data', 'cant' => 'proof'])]], '… its key area is damaged' => [['do' => 'ask', 'name' => 'disk2'], [$ok, $row('disk2', 'mark', 'forum', ['place' => 'data', 'cant' => 'keys'])]],
         'its table is gone and is said to come back by itself, but Unraid says nothing of it' => [['do' => 'ask', 'name' => 'disk1'], [$row('disk1', 'gone', 'wait', ['place' => 'data'])]],
         'nobody looked yet, and one was ill before' => [['do' => 'look', 'name' => 'disk2'], [$ok, $row('disk2', 'unseen', null, ['hurt' => true])], [], false],
-        'another disk in its place, and one is missing' => [['do' => 'swapped', 'name' => 'disk2'], [$ok], [], true, null, [['name' => 'disk1', 'place' => 'data', 'how' => 'absent'], ['name' => 'disk2', 'place' => 'data', 'how' => 'swapped']]],
-        'a pool\'s is missing' => [['do' => 'absent', 'name' => 'tank', 'pool' => true], [$ok], [], true, null, [['name' => 'tank', 'place' => 'pool', 'how' => 'absent']]], '… and another one is ill: that comes first' => [['do' => 'ask', 'name' => 'disk2'], [$row('disk2', 'gone', 'forum', ['place' => 'data'])], [], true, null, [['name' => 'tank', 'place' => 'pool', 'how' => 'absent']]],
+        'another disk in its place, and one is missing' => [['do' => 'swapped', 'name' => 'disk2', 'else' => ['read'], 'pools' => [], 'none' => []], [$ok], [], true, null, [['name' => 'disk1', 'place' => 'data', 'how' => 'absent'], ['name' => 'disk2', 'place' => 'data', 'how' => 'swapped']]],
+        'a pool\'s is missing' => [['do' => 'absent', 'name' => 'tank', 'pool' => true, 'else' => ['read'], 'pools' => [], 'none' => []], [$ok], [], true, null, [['name' => 'tank', 'place' => 'pool', 'how' => 'absent']]],
+        'one of the array\'s is missing, and he couldn\'t look at another: no word of starting without it' => [['do' => 'absent', 'name' => 'disk1', 'else' => ['stuck'], 'pools' => [], 'none' => []], [$row('disk2', 'unknown', null, ['place' => 'data', 'cant' => 'errors'])], [], true, null, [['name' => 'disk1', 'place' => 'data', 'how' => 'absent', 'parity' => true]], 'DISABLE_DISK'],
+        '… and that is all: parity stands in' => [['do' => 'absent', 'name' => 'disk1', 'else' => ['parity'], 'pools' => [], 'none' => []], [$ok], [], true, null, [['name' => 'disk1', 'place' => 'data', 'how' => 'absent', 'parity' => true]], 'DISABLE_DISK'],
+        '… two are missing: what Unraid does then stands on its page' => [['do' => 'absent', 'name' => 'disk1', 'else' => ['read'], 'pools' => [], 'none' => []], [$ok], [], true, null, [['name' => 'disk1', 'place' => 'data', 'how' => 'absent', 'parity' => true], ['name' => 'disk3', 'place' => 'data', 'how' => 'absent', 'parity' => true]], 'DISABLE_DISK'],
+        'he couldn\'t read one, and Unraid has a word for it he doesn\'t know: no restart for the other' => [['do' => 'later', 'name' => 'disk2', 'else' => ['stuck']], [$row('disk1', 'lag', 'restart'), $row('disk2', 'unknown', null, ['place' => 'data', 'cant' => 'assigned'])], [], true, null, [['name' => 'disk2', 'place' => 'data', 'how' => 'main']]], '… and another one is ill: that comes first' => [['do' => 'ask', 'name' => 'disk2'], [$row('disk2', 'gone', 'forum', ['place' => 'data'])], [], true, null, [['name' => 'tank', 'place' => 'pool', 'how' => 'absent']]],
         'one is out of service' => [['do' => 'wanted', 'what' => ['emulated' => ['disk2']], 'pools' => [], 'none' => []], [$ok, $row('disk2', 'unknown', null, ['place' => 'data', 'cant' => 'errors'])], [], true, null, [['name' => 'disk2', 'place' => 'data', 'how' => 'emulated']]],
         '… and Unraid says something else of another' => [['do' => 'main'], [$ok], [], true, null, [['name' => 'disk2', 'place' => 'data', 'how' => 'emulated'], ['name' => 'disk3', 'place' => 'data', 'how' => 'main']]]];
     foreach (['DISABLE_DISK', 'RECON_DISK', 'NEW_ARRAY', 'SWAP_DSBL', 'ERROR:TOO_MANY_MISSING_DISKS', 'STARTED', 'stopped', 'brandnew', ''] as $md) {
@@ -421,7 +474,7 @@ function testHippoMayStart(): void
     same('hippo may start: every word Unraid may have for a place is answered for here', ['absent', 'empties', 'emulated', 'main', 'rebuilds', 'swapped'], array_values(array_diff($hows, ['parity', 'data', 'pool'])));
     foreach (['absent' => 'absent', 'emulated' => 'wanted', 'empties' => 'wanted', 'main' => 'main', 'rebuilds' => 'wanted', 'swapped' => 'swapped', 'brandnew' => 'main'] as $how => $want) {
         foreach (['ok' => null, 'none' => 'none', 'unknown' => 'placed'] as $state => $cant) {
-            same("hippo may start: Unraid changes something at a place, so it is never a plain yes: $how, $state", [$want, $want, $want], $of($state, $cant, null, [$how]));
+            same("hippo may start: Unraid changes something at a place, so it is never a plain yes: $how, $state", [$want, $state === 'unknown' && in_array($how, ['absent', 'swapped'], true) ? "$want+pools" : $want, $want], $of($state, $cant, null, [$how]));
         }
     }
     same('hippo may start: ill, and Unraid would empty it: that is said first', ['new', 'new', 'new'], $of('gone', 'new', 'forum'));
@@ -514,7 +567,7 @@ function testHippoAdvice(): void
         'the good table is there, the server works with another' => ['mbr', function ($o) use ($back) { $back($o); $o->job('look'); }, 'cannot-help none-needed restart | restart'],
         'its table is gone and its mark: only the sheet' => ['mbr', function ($o) use ($bare) { $bare($o, 'sdc'); $o->accident('sdc', 'zero'); $o->job('look'); }, 'cannot-help sheet this-first | not-yet'],
         'a disk that was ill is back at its place, and nobody looked yet' => ['mbr', function ($o) use ($exam, $away) { $o->accident('sdc', 'zero'); $exam($o); hippoAdviceRuns($o); $o->stop(); $was = $o->ini['disk1']; $away($o); $o->job('look'); $o->ini['disk1'] = $was; $o->again(); }, 'look | not-yet'],
-        'its table went with the array stopped, he saw it, and its place is empty now' => ['mbr', function ($o) use ($away) { $o->accident('sdc', 'zero'); $o->job('look'); $away($o); $o->job('look'); }, 'cannot-help no-start | not-yet'],
+        'its table went with the array stopped, he saw it, and its place is empty now' => ['mbr', function ($o) use ($away) { $o->accident('sdc', 'zero'); $o->job('look'); $away($o); $o->job('look'); }, 'cannot-help forum-when-stuck no-start | not-yet'],
         'read errors' => ['mbr', function ($o) { $o->ini['disk1']['numErrors'] = '3'; $o->again(); $o->accident('sdc', 'zero'); $o->job('look'); }, 'cannot-help you-decide | read-first'],
         'two disks change places' => ['mbr', function ($o) { $f = json_decode((string) file_get_contents(hippoFlashFile()), true); $f['disks']['MODEL_SERIAL-disk1']['name'] = 'disk7'; file_put_contents(hippoFlashFile(), json_encode($f)); $o->accident('sdc', 'zero'); $o->job('look'); }, 'cannot-help you-decide | read-first'],
         'Unraid takes it for a new one, and parity works' => ['mbr', function ($o) { $o->ini['disk1']['status'] = 'DISK_NEW'; $o->again(); $o->accident('sdc', 'zero'); $o->job('look'); }, 'cannot-help forum | not-yet'],
@@ -534,7 +587,7 @@ function testHippoAdvice(): void
         'taken back' => ['mbr', function ($o) use ($undo) { $o->accident('sdc', 'zero'); $o->operate('disk1'); $undo($o); }, 'can-help operate this-first | not-yet'],
         'only a GPT\'s second copy is missing' => ['gpt', function ($o) { $o->accident('sdc', 'end'); $o->job('look'); }, 'can-help no-hurry none-needed operate start'],
         'its table was gone, and now he can\'t look at it' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); hippoAdviceRuns($o); $o->stop(); $o->b->say['sdc']['start'] = [1, '']; $o->job('look'); }, 'cannot-help this-first | not-yet'],
-        'an ill disk is unplugged' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); hippoAdviceRuns($o); $o->stop(); $o->ini['disk1'] = ['id' => '', 'device' => '', 'status' => 'DISK_NP'] + $o->ini['disk1']; $o->again(); $o->job('look'); }, 'cannot-help no-start | not-yet'],
+        'an ill disk is unplugged' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); hippoAdviceRuns($o); $o->stop(); $o->ini['disk1'] = ['id' => '', 'device' => '', 'status' => 'DISK_NP'] + $o->ini['disk1']; $o->again(); $o->job('look'); }, 'cannot-help forum-when-stuck no-start | not-yet'],
         'an array\'s disk was well, and now he can\'t look at it' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->b->say['sdc']['start'] = [1, '']; $o->job('look'); }, 'cannot-help you-decide | read-first'],
         'a pool\'s only disk was well, and now he can\'t look at it' => ['mbr', function ($o) { $o->accident('sdh', 'zero'); $o->b->say['sdh']['start'] = [1, '']; $o->job('look'); }, 'cannot-help start-but-never-format | read-first'],
         'the way back broken off, and the look after it came a second later' => ['mbr', function ($o) use ($undo, $later) {

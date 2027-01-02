@@ -74,7 +74,8 @@ const out = {
   'op-own': state({ disks: disks({ disk2: { ...ill.disk2, no: 'other', leads: 'else' } }) }),
   // the table is good, and the file system isn't there · Unraid misses a disk · it wants to change something, and that may be meant
   'op-mark': state({ disks: disks({ disk2: { less: 'proof' } }) }),
-  'op-absent': state({ begin: { do: 'absent', name: 'disk3' } }),
+  'op-absent': state({ begin: { do: 'absent', name: 'disk3', else: ['parity'], pools: [], none: [] } }),
+  'op-later': state({ begin: { do: 'later', name: 'disk3', else: ['stuck'] } }),
   'op-wanted': state({ begin: { do: 'wanted', what: { emulated: ['disk2'] }, pools: [], none: [] } }),
   'op-failed': state({ disks: disks({ disk2: { state: 'ok', old: true } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'failed' }, ops: [op({ phase: 'reboot', end: null, undo: 'nothing', told: false })] }),
   'op-astray': state({ disks: disks({ ...ill, disk2: { ...ill.disk2, no: 'unsure' } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'astray', op: '20261224-131500-3f1a' }, ops: [op({ phase: 'astray', no: 'astray', undo: 'nothing', ...bad })] }),

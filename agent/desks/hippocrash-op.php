@@ -118,12 +118,20 @@ function hippoOpRuns(): bool
  * Is the array stopped for sure: Unraid says so in exactly that word, and the kernel has none of its devices. Starting, stopping, formatting, a file that can't be read: no.
  * Never ask the driver itself, neither by /proc/mdstat nor by mdcmd: with the array stopped Unraid loads it anew whenever something about a disk changes, so after every operation here, and whoever reads /proc/mdstat in that moment
  * crashes the kernel (BUG in md_seq_show, Unraid 7.4): from then on no array starts before the server was restarted. One single read is enough (testHippoNoDriver).
+ * A server with pools alone, no place for an array at all: there Unraid's own page has «STARTED» for a stopped one too, so nothing but fsState and the devices says it (hippoOpNoArray()).
  * What makes up for it: Unraid writes «Starting» into var.ini before it does anything else for a start, and then waits for event/starting, which waits for a job of his (hippoOpGuard())
  */
 function hippoOpStopped(array $var, array $paths): bool
 {
     $runs = array_filter(@scandir($paths['block'] ?? '/sys/class/block') ?: ['md1'], fn (string $n): bool => preg_match('/^md\d+(?:p\d+)?$/D', $n) === 1);
-    return ($var['fsState'] ?? '') === 'Stopped' && !str_starts_with((string) ($var['mdState'] ?? 'STARTED'), 'STARTED') && $runs === [];
+    return ($var['fsState'] ?? '') === 'Stopped' && (!str_starts_with((string) ($var['mdState'] ?? 'STARTED'), 'STARTED') || hippoOpNoArray($var, $paths)) && $runs === [];
+}
+
+/** Has this server no array at all, only pools: Unraid counts no place for one (its own question, ArrayOperation.page), and no disk stands in one */
+function hippoOpNoArray(array $var, array $paths): bool
+{
+    $disks = readCfg((string) $paths['disks_ini'], true);
+    return ($var['SYS_ARRAY_SLOTS'] ?? '') === '0' && $disks !== [] && !array_filter($disks, fn (array $d): bool => in_array($d['type'] ?? '', ['Parity', 'Data'], true) && ($d['id'] ?? '') . ($d['idSb'] ?? '') . ($d['device'] ?? '') !== '');
 }
 
 /**
@@ -193,9 +201,11 @@ function hippoOpCant(?array $e, string $name, ?array $d, array $paths): ?string
 }
 
 /**
- * What Unraid would change as soon as the array starts, place by place, by its own files: [{name, place, how}], [] — nothing. Every place is asked, an empty one too: Unraid may be waiting for a disk there (idSb: the serial it expects).
+ * What Unraid would change as soon as the array starts, place by place, by its own files: [{name, place, how, parity}], [] — nothing. Every place is asked, an empty one too: Unraid may be waiting for a disk there (idSb: the serial it expects).
  *   absent, swapped  that disk isn't there, or another one is · empties  it takes this disk for a new one, and a parity disk works · emulated  the disk is out of service, and parity stands in for it · rebuilds  it goes on building it anew
- *   main     whatever else it says of a place, and every word not known here, or none: Unraid's own page has to be read; so too when the file itself says nothing · a parity disk out of service changes nothing
+ *   main     whatever else it says of a place, and every word not known here, or none: Unraid's own page has to be read; so too when the file itself says nothing, when parity can't stand in for all that are out of service, and when Unraid announces a rebuild or a clearing (mdResyncAction) that no place tells of ·
+ *            a parity disk out of service changes nothing
+ * parity, of an array disk: are there enough working parity disks for all that aren't there or aren't right; null: of no other place that is a question
  * mdState says nothing of pools, so their places are asked here alone
  */
 function hippoOpPlaces(array $paths, array $record): array
@@ -223,7 +233,11 @@ function hippoOpPlaces(array $paths, array $record): array
         };
         $how === null || $out[] = ['name' => $name, 'place' => $place, 'how' => $how];
     }
-    return $out;
+    $enough = count(array_filter($out, fn (array $x): bool => $x['place'] === 'data' && $x['how'] !== 'empties')) <= hippoOpParities($paths);
+    $out = array_map(fn (array $x): array => ['how' => $x['how'] === 'emulated' && !$enough ? 'main' : $x['how'], 'parity' => $x['place'] === 'data' ? $enough : null] + $x, $out);
+    $plan = explode(' ', (string) (readCfg((string) $paths['var_ini'])['mdResyncAction'] ?? ''))[0];
+    $told = array_intersect(array_column($out, 'how'), ['rebuilds', 'empties', 'swapped', 'main']) !== [];
+    return in_array($plan, ['recon', 'clear'], true) && !$told ? [...$out, ['name' => '', 'place' => '', 'how' => 'main', 'parity' => null]] : $out;
 }
 
 /** hippoFileDisks(), and a serial that a disk without a place says too is no disk's: nobody knows then which of them a name of /dev/disk/by-id leads to */
@@ -723,7 +737,13 @@ function hippoOpEnds(array $k): ?array
 /** Is there a parity disk that works: one that is built anew anyway needs no check */
 function hippoOpParity(array $paths): bool
 {
-    return (bool) array_filter(readCfg((string) $paths['disks_ini'], true), fn (array $d): bool => ($d['type'] ?? '') === 'Parity' && ($d['device'] ?? '') !== '' && ($d['status'] ?? '') === 'DISK_OK');
+    return hippoOpParities($paths) > 0;
+}
+
+/** How many parity disks work */
+function hippoOpParities(array $paths): int
+{
+    return count(array_filter(readCfg((string) $paths['disks_ini'], true), fn (array $d): bool => ($d['type'] ?? '') === 'Parity' && ($d['device'] ?? '') !== '' && ($d['status'] ?? '') === 'DISK_OK'));
 }
 
 /**
@@ -971,7 +991,7 @@ function hippoOpState(array $paths): array
     $now = fn (array $begin): array => array_map(fn (array $d): array => ['state' => $d['state'], 'seen' => (int) ($look['at'] ?? 0), 'steps' => [$begin], 'first' => array_values(array_diff($first, [$d['name']]))[0] ?? null], array_column($disks, null, 'id'));
     $bad = array_values(array_filter(hippoOpPublic($paths, $var, $runs, $now(['do' => 'look'])), fn (array $o): bool => $o['last'] && hippoOpBad($o) && !$o['over']))[0] ?? null;
     // a step that is left over: that job was ended in the middle, or never began. Only a look tells
-    $begin = hippoMayStart($disks, $away, $places, (string) ($var['mdState'] ?? ''), is_int($look['at'] ?? null), $bad, $fresh || !$stopped && $bad === null ? 'wait' : ($step ? 'look' : null), (string) ($step['name'] ?? ''));
+    $begin = hippoMayStart($disks, $away, $places, hippoOpNoArray($var, $paths) && ($var['mdState'] ?? '') === 'STARTED' ? 'STOPPED' : (string) ($var['mdState'] ?? ''), is_int($look['at'] ?? null), $bad, $fresh || !$stopped && $bad === null ? 'wait' : ($step ? 'look' : null), (string) ($step['name'] ?? ''));
     $moves = hippoOpKept('moves');
     return ['v' => 1, 'time' => time(), 'array' => (string) ($var['fsState'] ?? ''), 'stopped' => $stopped, 'long' => !$stopped && !$fresh && $bad === null && is_int($moves['at'] ?? null) && time() - $moves['at'] >= HIPPO_OP_LONG, 'auto' => ($var['startArray'] ?? '') !== 'no', 'disks' => $disks, 'away' => $away, 'begin' => $begin, 'at' => $look['at'] ?? null,
             'job' => $fresh ? $step ?: ['do' => '', 'step' => 'begin', 'name' => '', 'at' => time()] : null, 'said' => is_array($look['said'] ?? null) ? $look['said'] : null,
@@ -1106,7 +1126,7 @@ function hippoOpPage(array $paths, array $now): array
     $of = [];
     $first = hippoRestartRuns($now);
     foreach ($now as $name => $x) {
-        $of[diskstateId($x['d'])] = ['state' => $x['state'], 'seen' => (int) ($x['e']['seen'] ?? 0), 'first' => array_values(array_diff($first, [(string) $name]))[0] ?? null, 'steps' => $x['state'] === 'lag' ? [$first === [] ? ['do' => 'restart'] : ['do' => 'later', 'name' => $first[0]]] : [...($x['run'] ? [['do' => 'files']] : []), ['do' => 'examine']]];
+        $of[diskstateId($x['d'])] = ['state' => $x['state'], 'seen' => (int) ($x['e']['seen'] ?? 0), 'first' => array_values(array_diff($first, [(string) $name]))[0] ?? null, 'steps' => $x['state'] === 'lag' ? [$first === [] ? ['do' => 'restart'] : ['do' => 'later', 'name' => $first[0], 'else' => hippoRestartWay($now, $first)]] : [...($x['run'] ? [['do' => 'files']] : []), ['do' => 'examine']]];
     }
     return ['auto' => ($var['startArray'] ?? '') !== 'no', 'ops' => is_file(hippoOpLog()) ? hippoOpPublic($paths, $var, hippoOpRuns(), $of) : [], 'saves' => hippoOpLeft($paths), 'away' => hippoOpAway(hippoOpRecord(), [], array_map('strval', array_keys($of)))];
 }
