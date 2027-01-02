@@ -948,7 +948,7 @@ function hippoOpStart(array $args): void
 
 /**
  * What the page shows while the array is stopped: {time, array: Unraid's word, stopped: for sure, long: it starts or stops for unusually long, and no operation is open that says more, auto: Unraid starts the array by itself after a restart, disks: each with a place but parity: {name, place, mates, id, size, label, fs,
- * luks, text, sector: from the record, t: when its table was last seen well, hope: hippoHope(), state: hippoOpStands() — or mark: the table is good, and something else is missing (hippoProofLess(), keys) —, hurt: something was wrong with it before he looked, todo: hippoWay(), cant: why he wouldn't, copy: only a GPT's second copy is missing, and he can complete it, sheet: has the sheet blocks for it, look: hippoOpLook()'s|null, start, end: bytes that would be written},
+ * luks, text, sector: from the record, t: when its table was last seen well, of the flash's record when it was first examined, hope: hippoHope(), state: hippoOpStands() — or mark: the table is good, and something else is missing (hippoProofLess(), keys) —, hurt: something was wrong with it before he looked, todo: hippoWay(), cant: why he wouldn't, copy: only a GPT's second copy is missing, and he can complete it, sheet: has the sheet blocks for it, look: hippoOpLook()'s|null, start, end: bytes that would be written},
  * away: ill ones that have no place now or aren't there: {name, id}, begin: hippoMayStart(), at: the last look, job: step.json|null, said: how the last job ended, ops: hippoOpPublic(), saves: hippoOpLeft()}
  */
 function hippoOpState(array $paths): array
