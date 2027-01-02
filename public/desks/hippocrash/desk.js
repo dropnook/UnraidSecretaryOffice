@@ -75,7 +75,7 @@ function joined(s, last) {
 
 /** His picture, in the tabs and at the reception: with the Team Lead's red mark while a disk needs somebody at once */
 function mood() {
-  if (table || state) Office.setDeskMood(ID, (table ? opAway().length || opDisks().some((d) => ['gone', 'changed', 'mark'].includes(d.state)) : emergencies().length) ? 'alarm' : '');
+  if (table || state) Office.setDeskMood(ID, (table ? opAway().length || opDisks().some((d) => ['gone', 'changed', 'mark'].includes(d.state) && d.todo !== 'wait') : emergencies().length) ? 'alarm' : '');
 }
 
 async function load(fresh) { return Office.loadState(ID, { fresh }, took); }

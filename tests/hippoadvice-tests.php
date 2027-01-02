@@ -357,7 +357,7 @@ const open = (id) => {
     out[name].pressed = { found: !!b, ask: asked ? keys(asked.body) : null };
     if (press.yes && asked) { await asked.buttons[asked.buttons.length - 1].act(); await tick(); }
     if (press.then) { answer = { ok: true, state: press.then, age: 0 }; const run = later; later = []; run.forEach((f) => f()); await tick(); }
-    Object.assign(out[name].pressed, { page: keys(all()), toasts: toasts.flatMap((t) => keys(t)), mood });
+    Object.assign(out[name].pressed, { page: keys(all()), toasts: toasts.flatMap((t) => keys(t)), mood, facts: stopped ? [] : keys(((await desk.reception()).facts || []).join(' ')) });
   };
   for (const [name, state] of Object.entries(states)) {
     stopped = !!state.stopped;
@@ -409,6 +409,12 @@ function testHippoRules(): void
     }
     same('hippo rules: … nothing of it is there, but the sheet has its encryption header', 'sheet', hippoWay('gone', 'proof', true, true));
 
+    $hope = ['its table is gone, nobody here helps' => [true, 'gone', 'forum', 'proof', null, 1], 'its file system' => [true, 'mark', 'forum', 'proof', null, 1], 'he can help' => [false, 'gone', 'operate', null, null, 1], 'the sheet can' => [false, 'gone', 'sheet', 'bare', null, 1],
+        'another file system stands there: something was written' => [false, 'changed', 'forum', null, null, 1], 'it has faults: every hour counts' => [false, 'gone', 'forum', 'errors', null, 1], 'its key area is lost' => [false, 'gone', 'forum', 'proof', 'lost', 1],
+        'Unraid writes to it' => [false, 'gone', 'wait', 'placed', null, 1], 'one of two: the other may have it all' => [false, 'gone', 'forum', 'proof', null, 2]];
+    foreach ($hope as $what => [$want, $state, $todo, $cant, $head, $mates]) {
+        same("hippo rules: may it be said that there is a chance as long as nobody writes: $what", $want, hippoHope($state, $todo, $cant, $head, $mates));
+    }
     $row = fn (string $name, string $state, ?string $todo = null, array $more = []): array => $more + ['name' => $name, 'state' => $state, 'todo' => $todo, 'cant' => null, 'place' => 'pool', 'mates' => 1];
     $ok = $row('disk1', 'ok');
     $may = fn (array $rows, array $away = [], bool $looked = true, ?array $bad = null, ?string $job = null, array $places = [], string $md = 'STOPPED'): array => hippoMayStart($rows, $away, $places, $md, $looked, $bad, $job);
@@ -460,12 +466,14 @@ function testHippoPressed(): void
         check('hippo pressed: node is missing here - skipped', true);
         return;
     }
-    $of = function (string $label, callable $do): array {
+    $boot = $GLOBALS['hippoBoot'] ?? null;
+    $of = function (string $label, callable $do) use ($boot): array {
         $o = new HippoOpBench('hippo-pressed', $label);
         try {
             return $do($o);
         } finally {
             $o->close();
+            $GLOBALS['hippoBoot'] = $boot;
         }
     };
     $op = fn (): array => ['v' => 1, 'time' => time(), 'stopped' => true, 'op' => hippoOpState($GLOBALS['hippoPaths'])];
@@ -473,8 +481,30 @@ function testHippoPressed(): void
     $shut = ['fsStatus' => 'Unmountable: Unsupported or no file system'];
     $fresh = $of('mbr', function (HippoOpBench $o) use ($op): array { $o->accident('sdc', 'zero'); $o->job('look'); return $op(); });
     $well = $of('mbr', function (HippoOpBench $o): array { $o->up(); return hippoAdviceRuns($o); });
-    $ill = $of('gpt', function (HippoOpBench $o) use ($gone, $shut): array { $o->up(); $gone($o); $GLOBALS['hippoBoot'] = 'boot-2'; $o->ini['tank'] = $shut + $o->ini['tank']; $o->up(); $o->b->exam(); $x = hippoAdviceRuns($o); $GLOBALS['hippoBoot'] = null; return $x; });
+    $ill = $of('gpt', function (HippoOpBench $o) use ($gone, $shut): array { $o->up(); $gone($o); $GLOBALS['hippoBoot'] = 'boot-2'; $o->ini['tank'] = $shut + $o->ini['tank']; $o->up(); $o->b->exam(); return hippoAdviceRuns($o); });
     $stuck = $of('gpt', function (HippoOpBench $o) use ($gone, $op): array { $gone($o); $o->job('look'); return $op(); });
+    $steps = function (array $var, bool $second = false) use ($of): array {          // disk1 is healed, the array runs again, and it was examined: only the parity check is due; $second: another disk is ill now, and nobody examined since
+        return $of('mbr', function (HippoOpBench $o) use ($var, $second): array {
+            $o->accident('sdc', 'zero');
+            $o->operate('disk1');
+            if ($second) {
+                $o->accident('sdh', 'zero');
+                $GLOBALS['hippoBoot'] = 'boot-2';
+                $o->ini['tank'] = ['fsStatus' => 'Unmountable: Unsupported or no file system'] + $o->ini['tank'];
+            }
+            $o->up();
+            if (!$second) {
+                $x = json_decode((string) file_get_contents(hippoOpLog()), true);
+                $x['ops'][0]['at'] -= 3600;
+                file_put_contents(hippoOpLog(), json_encode($x));
+                $o->b->exam();
+            }
+            return ['press' => ['key' => 'none']] + hippoAdviceRuns($o, $var);
+        });
+    };
+    $check = ['mdResyncPos' => '1000', 'mdResyncSize' => '9000', 'mdResync' => '9000', 'mdResyncAction' => 'check P', 'mdResyncCorr' => '1'];
+    $aged = $well;
+    $aged['file']['at'] = $aged['file']['last']['at'] = time() - 3 * 86400;
     $runs = array_replace_recursive($well, ['mapping' => true, 'file' => ['run' => ['n' => 0, 'of' => 2, 'name' => 'disk1']]]);
     $exam = fn (array $x): array => ['press' => $x + ['key' => 'exam.now', 'yes' => true]] + $well;
     $later = $well;
@@ -486,6 +516,11 @@ function testHippoPressed(): void
         'done' => $exam(['answer' => ['ok' => true, 'state' => $runs], 'then' => $later]),
         'ill' => ['press' => ['key' => 'none']] + $ill,
         'stuck' => $stuck,
+        'aged' => ['press' => ['key' => 'none']] + $aged,
+        'due' => $steps([]),
+        'checks' => $steps($check),
+        'only reads' => $steps(['mdResyncCorr' => '0'] + $check),
+        'due, another ill' => $steps([], true),
     ];
     $tmp = hardeningTmp('hippo-pressed-page');
     @mkdir($tmp, 0700, true);
@@ -495,13 +530,16 @@ function testHippoPressed(): void
         same('hippo pressed: the page could be drawn', null, $page['it said'][0]);
         return;
     }
-    getenv('HIPPO_SHOW') !== false && print(json_encode(array_map(fn ($x) => $x['pressed'] ?? null, $page), JSON_PRETTY_PRINT));
     $has = fn (?array $keys, string ...$want): array => array_map(fn (string $k): bool => in_array($k, (array) $keys, true), $want);
     same('hippo pressed: the question before he writes, for a disk examined once: only if nobody divided it anew since that day', [true, true], [is_int($fresh['op']['disks'][0]['t'] ?? null), in_array('op.ask_since', (array) $page['ask']['pressed']['ask'], true)]);
     same('hippo pressed: an examination the agent refuses: that, and why, stays on the page', [true, true], $has($page['refused']['pressed']['page'], 'exam.refused', 'errors.not_now_parity'));
     same('hippo pressed: one that leaves nothing behind: said too, and not «done»', [true, true, false], [...$has($page['lost']['pressed']['page'], 'exam.failed', 'exam.why.lost'), in_array('exam.done', $page['lost']['pressed']['toasts'], true)]);
     same('hippo pressed: one that went through: «done», and nothing of a failure', [false, false, true], [...$has($page['done']['pressed']['page'], 'exam.failed', 'exam.refused'), in_array('exam.done', $page['done']['pressed']['toasts'], true)]);
     same('hippo pressed: his picture carries the mark while a disk needs somebody, and only then', ['alarm', ''], [$page['ill']['pressed']['mood'], $page['done']['pressed']['mood']]);
+    same('hippo pressed: the reception says of when «nothing stood out» is, once that is more than a day ago', [true, false], [in_array('op.none_at', $page['aged']['pressed']['facts'], true), in_array('op.none_at', $page['done']['pressed']['facts'], true)]);
+    $parity = fn (string $what): array => $has($page[$what]['consult'], 'op.next.parity', 'op.next.parity_runs', 'board.main');
+    same('hippo pressed: the parity check: due, with the way to it · while exactly that one runs: that · one that corrects nothing is another one', [[true, false, true], [false, true, true], [true, false, true]], [$parity('due'), $parity('checks'), $parity('only reads')]);
+    same('hippo pressed: a green card, and another disk is ill now: the card steps aside', [true, false], [in_array('op.back', $page['due']['consult'], true), in_array('op.back', $page['due, another ill']['consult'], true)]);
     foreach (['ill' => ['consult', 'table'], 'stuck' => ['table']] as $what => $places) {
         foreach ($places as $at) {
             same("hippo pressed: where only the forum helps ($what, $at): the way there, what it will ask for, and what is left to hope for", [true, true, true], $has($page[$what][$at], 'board.forum', 'board.diag', 'board.hope'));

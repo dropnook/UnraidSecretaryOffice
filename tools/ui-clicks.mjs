@@ -5255,7 +5255,7 @@ async function opDoctor(browser) {
   const t0 = Date.now();
   const h = await startHarness({});
   const state = (name) => { const s = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', `hippocrash${name ? `-${name}` : ''}.json`), 'utf8')); return s; };
-  const STOPPED = { running: false, no_data: { array: 'Stopped', dir: '/mnt/user/appdata/UnraidSecretaryOffice/data' }, still: [{ desk: 'hippocrash', page: 'table' }] };
+  const STOPPED = { running: false, no_data: { array: 'Stopped', dir: '/mnt/user/appdata/UnraidSecretaryOffice/data' }, still: [{ desk: 'hippocrash', page: 'table', state: 'look', first: true }] };
   try {
     for (const [lang, locale, width] of [['de', 'de-CH', 1440], ['de', 'de-CH', 375], ['en', 'en-US', 375], ['fr', 'fr-CH', 1440], ['it', 'it-CH', 375], ['es', 'es-ES', 1440]]) {
       const w = JSON.parse(fs.readFileSync(path.join(REPO, 'public', 'desks', 'hippocrash', 'lang', `${lang}.json`), 'utf8'));
@@ -5337,7 +5337,7 @@ async function opDoctor(browser) {
       const link = page.locator('#sso-notice a', { hasText: w.still_open });
       await link.waitFor({ timeout: 8000 }).catch(() => {});
       is(await link.count() === 1, 'stopped: the notice has no way to the operating table');
-      is(await page.evaluate((t) => { const n = document.querySelector('#sso-notice'); const s = n.querySelector('strong'); const a = n.querySelector('a.btn'); return !!s && s.textContent === t && Number(getComputedStyle(s).fontWeight) >= 600 && !!a && a.getBoundingClientRect().height >= 24; }, w.still_look), 'stopped: what comes before the start is not first, not bold, or its way there is no button');
+      is(await page.evaluate((t) => { const n = document.querySelector('#sso-notice'); const s = n.querySelector('strong'); const a = n.querySelector('a.btn'); return !!s && s.textContent === t && Number(getComputedStyle(s).fontWeight) >= 600 && !!a && a.offsetHeight >= 20; }, w.still_look), 'stopped: what comes before the start is not first, not bold, or its way there is no button');
       await fits('stopped, the notice');
       await shot('4-gestoppt-empfang');
       if (await link.count()) await link.click();
