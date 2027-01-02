@@ -5346,7 +5346,7 @@ async function opDoctor(browser) {
       is(asked().length === 1 && asked()[0].action === 'hippocrash.op_look', `asked for: ${JSON.stringify(asked().map((p) => p.action))}`);
 
       is(await button('op.go').count() === 2, `ill: ${await button('op.go').count()} buttons that write, not 2`);
-      is(await has('op.no.proof') && await has('op.no.pool'), 'ill: why not for the other two is missing');
+      is(await has('op.no.proof'), 'ill: why not for the third one is missing');
       await fits('ill');
       const cards = page.locator('#sso-desk .hc-op');
       const short = (k) => w[k].replace(/⟦|⟧/g, '').replace(/\s+/g, ' ').slice(0, 50);
@@ -5399,7 +5399,7 @@ async function opDoctor(browser) {
       await shot('8-arbeitet');
       now = state('op-done');
       await button('op.undo').waitFor({ timeout: 8000 }).catch(() => {});
-      is(await order('op.back', 'op.next_title', 'op.next.start', 'op.next.parity', 'op.undo') && await has('op.none_seen') && await has('op.no_log'), 'done: what came of it or what to do next is missing');
+      is(await order('op.back', 'op.next_title', 'op.next.start', 'op.next.parity', 'op.undo') && await has('op.none') && await has('op.no_log'), 'done: what came of it or what to do next is missing');
       const green = page.locator('#sso-desk .hc-green');
       is(await green.count() === 1 && await green.evaluate((g) => { const t = g.getBoundingClientRect().top; return t >= 0 && t < innerHeight / 2 && [...document.querySelectorAll('#sso-desk .hc-board, #sso-desk .callout')].every((x) => x === g || g.contains(x) || g.compareDocumentPosition(x) & 4); }), 'done: the green card is not the first thing in view');
       is((await text()).includes(now.op.ops[0].files[0]) && await button('op.undo').count() === 1, 'done: the backup or the way back is missing');
@@ -5411,8 +5411,8 @@ async function opDoctor(browser) {
       await page.locator('#sso-dialog-foot button', { hasText: w['op.undo'] }).click();
       await page.waitForTimeout(500);
       is(asked().length === 3 && asked()[2].action === 'hippocrash.op_undo' && asked()[2].data.op === now.op.ops[0].op, 'undo: not sent, or not for this operation');
-      for (const [name, keys] of [['op-no', ['op.failed', 'op.no.held', 'op.auto', 'op.next.first']], ['op-half', ['op.bad', 'op.half', 'op.undo', '-op.failed', '-op.next.start', 'op.next.first']], ['op-broken', ['op.broken', 'op.next.look', 'op.go', '-op.back']], ['op-none', ['op.none_seen', 'op.next.restart', '-op.auto', 'op.left']],
-        ['op-cant', ['op.no.proof', 'op.no.long', 'op.by_forum', '-op.failed', 'op.next.ask', 'bubble.table_cant']], ['op-failed', ['op.no.failed', '-op.failed', 'op.back', 'op.next.restart', '-op.auto']], ['op-astray', ['op.astray', 'op.astray_do', 'op.no.half', '-op.failed']]]) {
+      for (const [name, keys] of [['op-no', ['op.failed', 'op.no.held', 'op.auto', 'op.next.first']], ['op-half', ['op.bad', 'op.half', 'op.undo', '-op.failed', '-op.next.start', 'op.next.first']], ['op-broken', ['op.broken', 'op.next.look', 'op.go', '-op.back']], ['op-none', ['op.none', 'op.next.restart', '-op.auto', 'op.left']],
+        ['op-cant', ['op.no.proof', 'op.no.long', 'op.by_forum', '-op.failed', 'op.next.ask', 'bubble.table_cant']], ['op-unsure', ['op.none_seen', 'op.rest', 'op.no.unread', 'bubble.table_cant', '-op.next.start']], ['op-own', ['op.next.ask_own', 'op.no.other', 'op.by_forum', 'bubble.table_cant', '-op.next.ask', '-op.next.start']], ['op-failed', ['op.no.failed', '-op.failed', 'op.back', 'op.next.restart', '-op.auto']], ['op-astray', ['op.astray', 'op.astray_do', 'op.no.half', '-op.failed']]]) {
         await open(state(name));
         for (const k of keys) is(k[0] === '-' ? !await has(k.slice(1), { name: D2 }) : await has(k, { name: D2, names: D2 }), `${name}: «${k}» is missing (-: there)`);
         await fits(name);

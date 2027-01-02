@@ -18,20 +18,21 @@ function disks(look, seen = true) {
     const text = d.sheet ? d.sheet.text : d.table;
     const gpt = (d.sheet ? d.sheet.text : d.table || '').startsWith('label: gpt');
     const no = d.mates > 1 ? 'pool' : null;
-    const l = { name: d.name, at: NOW - 60, wrong: false, no: no, state: 'ok', seen: SEEN, now: text, parts: 1, old: false, ...(look[d.name] || {}) };
+    const l = { name: d.name, at: NOW - 60, wrong: false, own: false, no: no, state: 'ok', seen: SEEN, now: text, parts: 1, old: false, ...(look[d.name] || {}) };
     if (!l.state) ['seen', 'now', 'parts', 'old'].forEach((k) => delete l[k]);
     const cant = no || (seen ? l.no : null);
-    const stands = !seen ? 'unseen' : !l.state ? 'unknown' : ['ok', 'end'].includes(l.state) ? (l.old ? 'lag' : 'ok') : 'gone';
-    const todo = stands === 'lag' ? 'restart' : stands !== 'gone' ? null : !cant ? 'operate' : 'forum';
+    const stands = !seen ? 'unseen' : !l.state ? 'unknown' : ['ok', 'end'].includes(l.state) ? (l.old ? 'lag' : 'ok') : l.leads === 'else' ? 'changed' : 'gone';
+    const todo = stands === 'lag' ? 'restart' : !['gone', 'changed'].includes(stands) ? null : !cant ? 'operate' : 'forum';
     return { name: d.name, place: d.place, mates: d.mates || 1, state: stands, todo, cant, copy: !cant && seen && l.state === 'end', sheet: !no, id: d.id, size: d.size, label: gpt ? 'gpt' : 'mbr', fs: d.fs, luks: !!d.luks, text, sector: 512, look: seen ? { leads: null, ...l } : null, start: 32768, end: gpt ? 16896 : 0 };
   });
 }
 /** What the agent says of starting the array (hippoMayStart()), for these few cases */
 const begin = (o) => {
-  const ill = o.disks.filter((d) => d.state === 'gone');
+  const ill = o.disks.filter((d) => ['gone', 'changed'].includes(d.state));
+  const unsure = o.disks.find((d) => d.state === 'unknown');
   const first = ill.find((d) => d.todo === 'operate');
   const broken = o.ops.find((x) => x.broken);
-  return broken ? { do: 'look', name: broken.name } : !o.at ? { do: 'look' } : o.away.length ? { do: 'missing', name: o.away[0].name } : first ? { do: 'first', name: first.name } : ill.some((d) => d.place !== 'pool') ? { do: 'ask', name: ill[0].name } : o.disks.some((d) => d.state === 'lag') ? { do: 'restart' } : { do: 'start', pools: ill.map((d) => d.name), none: o.disks.filter((d) => d.state === 'none').map((d) => d.name) };
+  return broken ? { do: 'look', name: broken.name } : !o.at ? { do: 'look' } : o.away.length ? { do: 'missing', name: o.away[0].name } : first ? { do: 'first', name: first.name } : ill.some((d) => d.place !== 'pool') ? { do: 'ask', name: ill[0].name, ...(ill[0].state === 'changed' ? { own: true } : {}) } : o.disks.some((d) => d.state === 'lag') ? { do: 'restart' } : unsure ? { do: 'unsure', name: unsure.name } : { do: 'start', pools: ill.map((d) => d.name), none: o.disks.filter((d) => d.state === 'none').map((d) => d.name) };
 };
 const state = (o) => {
   const all = { v: 1, time: NOW, array: 'Stopped', stopped: true, auto: true, disks: disks({}), away: [], at: NOW - 60, job: null, said: { at: NOW - 60, do: 'look', name: '', id: '', no: null }, ops: [], saves: [], ...o };
@@ -60,6 +61,9 @@ const out = {
   'op-half': state({ disks: disks({ disk2: ill.disk2 }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'half', op: '20261224-131500-3f1a' }, ops: [op({ phase: 'half', no: 'half', ...bad })] }),
   // one he can't help with: the array stays stopped, and nothing above it sounds like rescue
   'op-cant': state({ disks: disks({ disk2: { ...ill.disk2, no: 'proof' }, downloads: { ...ill.downloads, no: 'long' } }) }),
+  // one that gave no answer: what only the user can know decides. And one laid out anew: fine, if that was the user
+  'op-unsure': state({ disks: disks({ disk3: { state: null, no: 'unread' } }) }),
+  'op-own': state({ disks: disks({ disk2: { ...ill.disk2, no: 'other', leads: 'else' } }) }),
   'op-failed': state({ disks: disks({ disk2: { state: 'ok', old: true } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'failed' }, ops: [op({ phase: 'reboot', end: null, undo: 'nothing', told: false })] }),
   'op-astray': state({ disks: disks({ ...ill, disk2: { ...ill.disk2, no: 'unsure' } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'astray', op: '20261224-131500-3f1a' }, ops: [op({ phase: 'astray', no: 'astray', undo: 'nothing', ...bad })] }),
   'op-broken': state({ disks: disks({ disk2: ill.disk2 }), ops: [op({ phase: 'writing', end: null, broken: true, undo: 'nothing', ...bad })] }),
