@@ -394,7 +394,7 @@ function caseBox(p, c, top, flat) {
     under(s.at.diag !== undefined ? 'diag' : '@diag_too', linkButton(T('board.diag'), '/Tools/Diagnostics'));
     under('@safe_op', sheetButton(), linkButton(T('board.diag'), '/Tools/Diagnostics'));
     under('@back_op', page === 'table' ? null : toTable());
-    under('@ask', forumButton());
+    if (filedCase(c)) ['@ask', '@table_less', '@mark_changed', '@mark_held', '@table_parity', 'always'].forEach((k) => under(k, forumButton()));
     box.append(el('h4', '', T('board.step')), steps);
   }
   if (/_(?:changed|less)$/.test(c.sit) && !(c.p || {}).held) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk({ name: (c.p || {}).name, id: (c.p || {}).id }, c.sit === 'mark_changed')));
@@ -1738,8 +1738,11 @@ function sheet(copy) {
   const p = el('article', 'hc-sheet');
   const steps = (keys) => { const ol = el('ol'); keys.forEach((k) => ol.appendChild(el('li', '', [k].flat().map((x) => T(`sheet.${x}`, { now: T('exam.now') })).join(' ')))); return ol; };
   const loud = (text) => el('p', 'hc-sheet-stop', text);
+  const has = (d, what) => !!(d.sheet && Array.isArray(d.sheet[what]) && d.sheet[what].length);
   const his = held().filter((d) => d.todo === 'operate').map((d) => placeName(d));
-  const easier = his.length ? [loud(T('sheet.op', { names: his.join('; ') }))] : [];
+  // where every other place says «write nothing back», the sheet says it too, above everything and again at the disk: whoever helps in the forum needs its blocks all the same
+  const leave = held().filter((d) => d.todo === 'forum' && ['table', 'marks', 'head'].some((what) => has(d, what)));
+  const easier = [...(his.length ? [loud(T('sheet.op', { names: his.join('; ') }))] : []), ...(leave.length ? [loud(T('sheet.ask', { names: leave.map((d) => placeName(d)).join('; ') }))] : [])];
   p.append(el('h1', '', T('sheet.title', { host: Office.config.host || 'Unraid' })), el('p', '', T('sheet.sub', { when: fmt.date(file().at) })),
     el('h2', '', T('sheet.first')), ...easier, steps(['f1', 'f2', 'f3', 'f4']),
     el('h2', '', T('sheet.places')), loud(T('sheet.only_if', { when: fmt.date(file().at) })), el('p', '', T('sheet.parity')));
@@ -1749,7 +1752,6 @@ function sheet(copy) {
   [...filed(), ...rest()].forEach((d) => table.append(line([[placeName(d), ...(d.at ? [] : [el('br'), T('sheet.unseen')])], d.id || '–', size(d.size), d.place === 'parity' ? T('sheet.no_fs') : fsName(d.fs)], 'td')));
   p.append(table);
 
-  const has = (d, what) => !!(d.sheet && Array.isArray(d.sheet[what]) && d.sheet[what].length);
   const some = (what) => held().filter((d) => has(d, what));
   const none = (why) => held().filter((d) => d.sheet && d.sheet.no === why).map((d) => placeName(d));
   const only = el('div', 'hc-sheet-file');
@@ -1765,7 +1767,7 @@ function sheet(copy) {
     some(what).forEach((d) => {
       const b = el('section', 'hc-sheet-disk');
       b.append(el('h3', '', `${placeName(d)} · ${d.id}`),
-        el('p', '', [T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 }), what === 'table' ? LABEL[d.sheet.label || d.label] : '', T('card.as_of', { when: fmt.date(what === 'head' ? d.head : d.sheet.t || d.at) })].filter(Boolean).join(' · ')));
+        el('p', '', [T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 }), what === 'table' ? LABEL[d.sheet.label || d.label] : '', T('card.as_of', { when: fmt.date(what === 'head' ? d.head : d.sheet.t || d.at) })].filter(Boolean).join(' · ')), ...(leave.includes(d) ? [loud(T('sheet.ask', { names: placeName(d) }))] : []));
       d.sheet[what].forEach(([k, code], i) => {
         const pre = el('pre', 'code', code);
         pre.dataset.cmd = '1';                          // in the file broken only between two words of the shell (Office.paperCommands): marked and copied by hand it still is the same command
@@ -2118,9 +2120,14 @@ function opCard(d, title, lines, more, calm = false) {
 /** An ill disk that has no place any more, or isn't there */
 const opAway = () => { const o = table || (state && state.op) || {}; return (Array.isArray(o.away) ? o.away : []).filter((d) => d && typeof d.name === 'string'); };
 /** … (that the server has to be started anew after an operation stands on its green card already) */
-const opBoards = () => patients().filter((p) => p.kind !== 'parity').flatMap((p) => cases(p).filter((c) => /^table_/.test(c.sit) && !(c.sit === 'table_lag' && opTop().some((o) => o.holds && o.id === (c.p || {}).id)))
-  .map((c) => ({ p, c })));
+const opBoards = () => patients().filter((p) => p.kind !== 'parity').flatMap((p) => {
+  const mine = cases(p).filter((c) => /^table_/.test(c.sit) && !(c.sit === 'table_lag' && opTop().some((o) => o.holds && o.id === (c.p || {}).id)));
+  // … and what else is wrong with that very disk: read errors change what there is to do about its table
+  return cases(p).filter((c) => mine.includes(c) || ['reads', 'wear', 'crc'].includes(c.sit) && mine.some((m) => (m.p || {}).id === (c.p || {}).id)).map((c) => ({ p, c }));
+});
 const opCan = () => filed().some((d) => d.todo === 'operate');
+/** Nobody knows yet whether he can help: an examination comes first */
+const opExam = () => filed().some((d) => d.todo === 'examine') || opTop().some(opBad);
 function opRunning() {
   if (!known()) return [];
   const away = opAway();
@@ -2172,9 +2179,10 @@ function opStopped() {
   const begin = table.begin || { do: 'look' };
   // may the array be started: one answer for the whole page (hippoMayStart()). After an operation it is the first step on that card
   if (!opTop().some((o) => o.holds)) out.push(el('div', `callout${begin.do === 'start' && ![...(begin.pools || []), ...(begin.none || [])].length ? '' : ' warn'}`, nextText(begin)));
+  if (!opTop().some((o) => o.holds) && nextForum(begin)) out[out.length - 1].appendChild(el('div', 'hc-act')).appendChild(forumButton());
   const say = (l) => Office.namesSome(l.map(placeName));
   const sum = el('div', 'hc-part-box');
-  if (!ill.length && !opAway().length) sum.appendChild(el('strong', '', `${T(rest.length ? 'op.none_seen' : 'op.none')} `));
+  if (!ill.length && !opAway().length && !opTop().some(opBad)) sum.appendChild(el('strong', '', `${T(rest.length ? 'op.none_seen' : 'op.none')} `));
   sum.append(el('span', '', [fine.length ? T('op.fine', { n: fine.length, names: say(fine) }) : '', T('op.at', { when: when(table.at) })].filter(Boolean).join(' ')));
   sum.appendChild(el('div', 'hc-act')).appendChild(look(true));
   out.push(...ill.map(opPatient), ...half.map(opPatient), sum);
@@ -2192,7 +2200,7 @@ function opPatient(d) {
   const l = d.look || {};
   if (d.cant) {
     const by = d.todo === 'wait' ? [] : d.todo === 'again' ? (String(d.cant).startsWith('held') ? opAuto() : []) : [T(d.todo === 'sheet' ? 'op.by_sheet' : 'op.by_forum')];
-    const forum = by.length && !['sheet', 'again'].includes(d.todo) ? el('div', 'hc-act') : null;
+    const forum = by.length && d.todo !== 'again' ? el('div', 'hc-act') : null;
     if (forum) forum.appendChild(forumButton());
     return opCard(d, T(`op.state.${l.state === 'other' ? 'other' : 'gone'}`, { name }), [opNo(d.cant, { name }), ...by], [forum]);
   }
@@ -2230,9 +2238,11 @@ function nextText(s) {
   const pools = Array.isArray(s.pools) ? s.pools : [];
   const at = (name) => placeName([...opDisks(), ...filed()].find((d) => d.name === name) || { name });
   const none = Array.isArray(s.none) ? s.none : [];
-  return [T(`op.next.${s.do === 'start' && pools.length ? 'start_pools' : s.do}`, { name: s.name ? at(s.name) : '', names: Office.namesSome(pools.map(at)), n: pools.length }),
+  return [T(`op.next.${s.do === 'start' && pools.length ? 'start_pools' : s.do === 'ask' && s.own ? 'ask_own' : s.do}`, { name: s.name ? at(s.name) : '', names: Office.namesSome(pools.map(at)), n: pools.length, ok: T('file.mine') }),
     none.length ? T('op.next.start_none', { names: Office.namesSome(none.map(at)), n: none.length }) : ''].filter(Boolean).join(' ');
 }
+/** … and it sends to the forum */
+const nextForum = (s) => ['ask', 'new'].includes(s.do) || (s.none || []).length > 0;
 /** How an operation ended and what comes next, above everything else. brief: in the consulting hours, without what only the operating table can do */
 function opResult(o, brief = false) {
   const p = { name: opPlace(o) };
@@ -2242,14 +2252,15 @@ function opResult(o, brief = false) {
   if (o.holds) { const m = el('span', 'hc-tick', '✓'); m.setAttribute('aria-hidden', 'true'); title.prepend(m, ' '); }
   box.append(title, el('p', 'hc-serial', opWho(o)));
   const say = (...keys) => keys.forEach((k) => box.appendChild(el('p', '', T(`op.${k}`, { examine: T('exam.now'), ...p }))));
+  const forum = () => box.appendChild(el('div', 'hc-act')).appendChild(forumButton());
   if (o.holds) {
-    const steps = list((o.steps || []).map((x) => { const li = el('li', '', nextText(x)); if (x.do === 'examine') li.appendChild(el('div', 'hc-act')).appendChild(examButton('small')); return li; }), true);
+    const steps = list((o.steps || []).map((x) => { const li = el('li', '', nextText(x)); if (x.do === 'examine' || nextForum(x)) li.appendChild(el('div', 'hc-act')).appendChild(x.do === 'examine' ? examButton('small') : forumButton()); return li; }), true);
     box.append(el('h4', '', T('op.next_title')), steps);
     if (o.tail) say('tail');
-  } else if (!table && opBad(o)) say('bad_runs');
-  else if (o.phase === 'astray') say('astray', 'astray_do');
+  } else if (!table && opBad(o)) { say('bad_runs'); box.appendChild(el('div', 'hc-act')).appendChild(examButton('small')); }
+  else if (o.phase === 'astray') { say('astray', 'astray_do'); forum(); }
   else if (o.broken) say(o.phase === 'undoing' ? 'broken_undo' : 'broken');
-  else if (opBad(o)) say(o.phase);
+  else if (opBad(o)) { say(o.phase); forum(); }
   else { opAuto().forEach((x) => box.appendChild(el('p', '', x))); say('undone_reboot'); }
   if (brief) return box;
   const files = Array.isArray(o.files) ? o.files : [];
@@ -2311,9 +2322,10 @@ function tableBubble() {
   const back = opTop().find((o) => o.holds);
   if (opWorks()) return T(!opJob() || opJob().do === 'look' ? 'bubble.table_looks' : 'bubble.table_works');
   if (back) return T('op.back', { name: opPlace(back) });
-  if (!table) return T(!opBoards().length && !opAway().length ? (aged() ? 'bubble.aged' : 'bubble.table') : opCan() ? 'bubble.table_case' : 'bubble.table_cant');
+  if (!table) return T(!opBoards().length && !opAway().length && !opExam() ? (aged() ? 'bubble.aged' : 'bubble.table') : opCan() ? 'bubble.table_case' : opExam() ? 'bubble.table_exam' : 'bubble.table_cant');
   const ill = opDisks().filter((d) => ['gone', 'changed'].includes(d.state));
-  return T(!table.at ? 'bubble.table_stopped' : ill.some((d) => d.todo === 'operate') ? 'bubble.table_ready' : ill.length || opAway().length ? 'bubble.table_cant' : 'bubble.table');
+  const begin = table.begin || { do: 'look' };
+  return T(!table.at || begin.do === 'look' ? 'bubble.table_stopped' : ill.some((d) => d.todo === 'operate') || opDisks().some((d) => d.copy) ? 'bubble.table_ready' : ill.length || opAway().length || begin.do !== 'start' || (begin.pools || []).length ? 'bubble.table_cant' : 'bubble.table');
 }
 
 /** Above everything: the new look brought nothing, so this is how things were then */

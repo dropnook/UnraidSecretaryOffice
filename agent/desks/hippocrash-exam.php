@@ -984,7 +984,8 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         $saw = $look[diskstateId($d)] ?? [];
         $cant ??= ($saw['name'] ?? null) === (string) $name && ($saw['at'] ?? 0) > (int) ($e['seen'] ?? 0) && in_array($saw['no'] ?? null, HIPPO_OP_READ, true) ? $saw['no'] : null;
         $todo = hippoWay($state, $cant, !empty($sheet['table']) && $sheet['beside'] !== 'unread', !empty($sheet['head']));
-        $todo = $todo === 'again' && $cant === 'unread' ? 'examine' : $todo;          // (it didn't answer at the last examination: the next one asks it again)
+        // it didn't answer at the last examination: the next one asks it again. And an operation that went wrong since: nobody knows what stands there now, so one step comes before every other
+        $todo = $todo === 'again' && $cant === 'unread' || in_array($todo, ['operate', 'sheet', 'forum', 'again'], true) && $state === 'gone' && hippoOpOpen(diskstateId($d), (int) ($e['seen'] ?? 0)) ? 'examine' : $todo;
         $out[(string) $name] = ['state' => $state, 'todo' => $todo, 'run' => ($d['fsStatus'] ?? '') === 'Mounted' || $d['up'], 'table' => $state !== 'gone' ? null : (!empty($e['gone']['other']) || is_array($e['new'] ?? null) ? 'other' : 'none'), 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'part' => $state === 'mark' && (!$e['mark']['marks'] || $e['mark']['uuid'] === $e['uuid']),
                                 'head' => empty($e['torn']) || $new ? null : (!empty($e['torn']['other']) ? 'other' : (!empty($e['torn']['half']) ? 'half' : (empty($e['head']) ? 'lost' : 'gone'))), 'open' => $open !== null, 'held' => $held,
                                 'way' => array_map(fn (string $w): bool => !empty($sheet[$w]), ['table' => 'table', 'marks' => 'marks', 'head' => 'head']), 'cant' => $cant, 'e' => $e, 'd' => $d];

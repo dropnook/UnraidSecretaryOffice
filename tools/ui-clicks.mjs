@@ -5300,7 +5300,8 @@ async function opDoctor(browser) {
       is(await has('case.table_changed', { name: 'downloads (DEMO-SSD-4TB_L001)' }) && !await has('board.back_op') && await button('file.mine').count() === 1, 'running, laid out anew: «that was me» is missing, or the good table is to be written over the new files');
       await button('file.mine').click();
       await page.waitForTimeout(250);
-      is(await page.locator('#sso-dialog-foot button').first().evaluate((b) => b === document.activeElement || b.classList.contains('primary') || !b.classList.contains('plain')), '«that was me»: «Cancel» is not the one that stands out');
+      is(await page.evaluate((want) => document.querySelector('#sso-dialog').textContent.replace(/\s+/g, ' ').includes(want), w['mine.table'].replace(/\s+/g, ' ').slice(0, 120)), '«that was me»: the dialog doesn\'t say what holds from then on');
+      is(await page.locator('#sso-dialog-foot button').evaluateAll((l) => l.length === 2 && l[0] === document.activeElement && !l[0].classList.contains('plain') && l[1].classList.contains('plain')), '«that was me»: «Cancel» is not the one that stands out');
       await page.locator('#sso-dialog-foot button').first().click();
       await page.waitForTimeout(250);
       await open(state(''));

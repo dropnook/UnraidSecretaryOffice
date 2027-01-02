@@ -445,7 +445,7 @@ function hippoOpJob(array $args, ?array $paths = null): int
         $said = ['no' => 'failed'] + $said;
         $on = $do === 'undo' ? array_column(hippoOps(), 'name', 'op')[(string) ($args[1] ?? '')] ?? '' : $said['name'];
         try {
-            $on === '' || hippoOpLook($paths, $on);            // whether anything was written, the disk alone knows
+            $on === '' || hippoOpLook($paths, $on, true);      // whether anything was written, the disk alone knows
         } catch (Throwable $e) {
             logLine('Dr. Hippocrash: and the disk could not be looked at afterwards - ' . $e->getMessage());
         }
@@ -506,8 +506,8 @@ function hippoOpLooked(array $var): array
     return ($look['start'] ?? null) === hippoWhyStart($var) ? $look : [];
 }
 
-/** «Look»: every disk he has a table of, read — the user's click, so a sleeping one wakes. One after the other, each told at once */
-function hippoOpLook(array $paths, ?string $one = null): array
+/** «Look»: every disk he has a table of, read — the user's click, so a sleeping one wakes. One after the other, each told at once. $one: this disk alone, $own: right after his own job on it (hippoOpIs()) */
+function hippoOpLook(array $paths, ?string $one = null, bool $own = false): array
 {
     $var = readCfg((string) $paths['var_ini']);
     $kept = hippoOpLooked($var);
@@ -529,7 +529,7 @@ function hippoOpLook(array $paths, ?string $one = null): array
             logLine("Dr. Hippocrash: $name could not be looked at - " . get_class($e) . ' in ' . basename($e->getFile()) . ':' . $e->getLine());         // … and the others are looked at all the same
             [$no, $r] = ['unread', null];
         }
-        $seen[diskstateId($d)] = ['name' => (string) $name, 'at' => time(), 'wrong' => ($d['status'] ?? '') === 'DISK_WRONG', 'no' => $no ?? ($r['state'] === 'ok' ? null : $r['no'])] + ($r === null ? ['state' => null] : ['state' => $r['state'], 'seen' => $r['seen'], 'now' => $r['now'], 'parts' => $r['parts'], 'leads' => $r['leads'], 'old' => $r['state'] === 'ok' && !hippoOpKnows((string) $name, $paths)]);
+        $seen[diskstateId($d)] = ['name' => (string) $name, 'at' => time(), 'wrong' => ($d['status'] ?? '') === 'DISK_WRONG'] + ($own ? ['own' => true] : []) + ['no' => $no ?? ($r['state'] === 'ok' ? null : $r['no'])] + ($r === null ? ['state' => null] : ['state' => $r['state'], 'seen' => $r['seen'], 'now' => $r['now'], 'parts' => $r['parts'], 'leads' => $r['leads'], 'old' => $r['state'] === 'ok' && !hippoOpKnows((string) $name, $paths)]);
         if ($no === 'array') {
             $shut = 'array';                // somebody started it meanwhile: no further disk is asked
             break;
@@ -649,7 +649,7 @@ function hippoOpWrite(string $name, string $id, string $seen, array $paths): arr
             [$op, $log] = hippoOpNoted(['phase' => $looks ? ($told ? 'ok' : 'reboot') : 'half', 'no' => $looks ? null : 'half'] + $end + $op);
             logLine("Dr. Hippocrash: partition table written back onto $name, {$op['phase']}; what stood there before lies in /boot");
         }
-        hippoOpLook($paths, $name);
+        hippoOpLook($paths, $name, true);
         return ['no' => $op['no'], 'op' => $op['op'], 'log' => $log];
     } finally {
         $tidy();
@@ -796,7 +796,7 @@ function hippoOpUndo(string $which, array $paths): array
     $told = $good && hippoOpTold($k['dev'], hippoTable($ends[0], $ends[1], $k['size'], $k['sector'])['parts'] ?? [], $paths);
     [, $log] = hippoOpNoted(['phase' => $good ? 'undone' : 'undo_half', 'undone' => time(), 'told' => $told] + $op);
     logLine("Dr. Hippocrash: the operation on {$op['name']} " . ($good ? 'was taken back' : 'could not be taken back whole'));
-    hippoOpLook($paths, $op['name']);
+    hippoOpLook($paths, $op['name'], true);
     return ['no' => $good ? null : 'undo_half', 'told' => $told, 'log' => $log] + $say;
 }
 
@@ -942,7 +942,7 @@ function hippoOpPublic(array $paths, array $var, bool $runs, array $now = []): a
         // the array was started since and is stopped again, or the disk was examined since: no news any more; and its parity check can wait while another disk is ill
         $past = (hippoOpStopped($var, $paths) ? $o['start'] !== hippoWhyStart($var) : ($d['seen'] ?? 0) > $o['at']) && (!$parity || $ill);
         $steps = !$holds ? [] : [...array_filter($d['steps'], fn (array $s): bool => $s['do'] === 'restart' || !$past && (!in_array($s['do'], ['files', 'examine'], true) || ($d['seen'] ?? 0) < $o['at'])), ...($parity && !$past ? [['do' => 'parity']] : [])];
-        return ['phase' => $phase === 'reboot' && $knows($o) !== false ? 'ok' : $phase, 'told' => ($o['told'] ?? null) !== false || $knows($o) !== true, 'parity' => $parity, 'last' => $last === $o['op'], 'holds' => $holds, 'over' => ($d['seen'] ?? 0) > $o['at'] && ($broken || !hippoOpStopped($var, $paths) || in_array($d['state'], ['ok', 'lag', 'mark'], true)), 'steps' => $steps, 'tail' => $steps !== [] && !empty($o['tail'])]
+        return ['phase' => $phase === 'reboot' && $knows($o) !== false ? 'ok' : $phase, 'told' => ($o['told'] ?? null) !== false || $knows($o) !== true, 'parity' => $parity, 'last' => $last === $o['op'], 'holds' => $holds, 'over' => ($d['seen'] ?? 0) > hippoOpBegan($o) && ($broken || !hippoOpStopped($var, $paths) || in_array($d['state'], ['ok', 'lag', 'mark'], true)), 'steps' => $steps, 'tail' => $steps !== [] && !empty($o['tail'])]
             + array_intersect_key($o, array_flip(['op', 'at', 'end', 'name', 'id', 'size', 'label', 'stood', 'no', 'undone'])) + [
             'files' => array_column([...array_values($o['saves']), ...($o['back'] ?? null) === $o['saves'] ? [] : array_values((array) ($o['back'] ?? []))], 'file'), 'broken' => $broken,
             'undo' => hippoOpStopped($var, $paths) ? hippoOpFast($o, $ops, $var, isset($at[$o['id']]) ? hippoKernel($at[$o['id']][1], (string) ($paths['block'] ?? '/sys/class/block')) : null, $paths) : 'started'];
@@ -962,16 +962,39 @@ function hippoOpChecked(array $var, int $since): bool
     return !$v['running'] && $v['exit'] === 0 && $v['synced'] > $since && $v['synced2'] >= $v['synced'];
 }
 
-/** What an operation has come to. One the log lost in the middle — he was ended between the writing and the log, or the flash took nothing more —: the disk says it, if anybody looked at it since and the good table stood there */
+/**
+ * What an operation has come to. One the log lost in the middle — he was ended between the writing and the log, or the flash took nothing more —: the disk says it, if anybody looked at it since.
+ * A write: the good table stood there. No look from before it says so, for a disk that has it is never written to. A way back: what stood there before the write stands there again. As long as nothing of it was written the good table still does,
+ * and that alone doesn't say it is over: the look he takes himself right after that job (`own`) leaves it broken off, the user's next one settles it. Never the clock: both may lie in one second, or in two
+ */
 function hippoOpIs(array $op): string
 {
     $look = hippoOpKept('look');
     $d = ($look['boot'] ?? null) === hippoBoot() ? $look['disks'][$op['id']] ?? [] : [];
-    $since = ($d['at'] ?? 0) > ($op['since'] ?? $op['at'] - 1);
-    if ($since && $op['phase'] === 'undoing' && is_string($op['to'] ?? null) && ($d['seen'] ?? null) === $op['to']) {
-        return 'undone';
-    }
-    return in_array($op['phase'], ['writing', 'undoing'], true) && ($d['state'] ?? null) === 'ok' && $since ? (empty($d['old']) ? 'ok' : 'reboot') : $op['phase'];
+    $at = ($d['at'] ?? 0) - hippoOpBegan($op);
+    $good = ($d['state'] ?? null) === 'ok' ? (empty($d['old']) ? 'ok' : 'reboot') : $op['phase'];
+    return match ($op['phase']) {
+        'writing' => $at >= 0 ? $good : 'writing',
+        'undoing' => match (true) {
+            $at < 0 => 'undoing',
+            is_string($op['to'] ?? null) && ($d['seen'] ?? null) === $op['to'] => 'undone',
+            default => $at > 0 && empty($d['own']) ? $good : 'undoing',
+        },
+        default => $op['phase'],
+    };
+}
+
+/** When the last thing he did in this operation began: writing it, or taking it back. A look from before that says nothing of it */
+function hippoOpBegan(array $op): int
+{
+    return (int) ($op['undone'] ?? $op['since'] ?? $op['at']);
+}
+
+/** Did his last operation on this disk go wrong, or was it broken off, and nobody has examined the disk since ($since: when it last was)? What the record says of it is from before then: the examination comes first */
+function hippoOpOpen(string $id, int $since): bool
+{
+    $last = array_values(array_filter(hippoOps(), fn (array $o): bool => $o['id'] === $id && $o['phase'] !== 'stop'))[0] ?? null;
+    return $last !== null && hippoOpBegan($last) > $since && in_array(hippoOpIs($last), ['writing', 'undoing', 'half', 'astray', 'undo_half'], true);
 }
 
 /** His last operation on this disk, if the good table was written back after $since (when it was last examined): then what the record says of it is over, though nobody has examined it yet. Null: none, or it didn't go well */

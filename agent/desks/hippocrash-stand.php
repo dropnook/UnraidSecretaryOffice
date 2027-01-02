@@ -216,7 +216,8 @@ function hippoWay(string $state, ?string $cant, bool $sheet, bool $head = false)
 /**
  * The array is stopped: may it be started? {do, name, pools}. Whatever comes first: one answer for the whole page, for «start it» at one disk would send the user into the next one's trouble.
  *   look     nobody has looked at the disks yet, or at this one, or since an operation was broken off (name) · missing  an ill disk has no place now, or isn't there: not without it (name)
- *   first    this one first (name): he can help, or the sheet · ask      an array disk is ill, and neither can: not before somebody knows more (name). Unraid would perhaps build it anew
+ *   first    this one first (name): he can help, or the sheet · ask      an array disk is ill, and neither can: not before somebody knows more (name). Unraid would perhaps build it anew.
+ *            own: it was laid out anew and has another file system — if that was the user, all is well, and «That was me» is asked while the array runs
  *   new      Unraid takes one of the record's for a new one, and empties such a disk as soon as the array starts (name) · restart  once, then
  *   unsure   he couldn't look at this one (name): what only the user can know decides, and that is said
  *   start    yes: every disk of the array was looked at since it was stopped, and is well. pools: one that is ill, or that he couldn't look at, can't be mounted then, and nothing is written to it — as long as nobody presses «Format»
@@ -230,6 +231,7 @@ function hippoMayStart(array $rows, array $away, bool $looked, ?array $bad = nul
     foreach ($rows as $r) {
         $of[hippoStartSays($r)][] = $r['name'];
     }
+    $anew = array_column(array_filter($rows, fn (array $r): bool => $r['state'] === 'changed'), 'name');
     foreach (['look', 'operate', 'sheet', 'held', 'new', 'ask', 'restart', 'unsure'] as $k) {
         $$k = $of[$k][0] ?? null;
     }
@@ -242,7 +244,7 @@ function hippoMayStart(array $rows, array $away, bool $looked, ?array $bad = nul
         $look !== null => ['do' => 'look', 'name' => $look],
         $first !== null => ['do' => 'first', 'name' => $first],
         $new !== null => ['do' => 'new', 'name' => $new],
-        $ask !== null => ['do' => 'ask', 'name' => $ask],
+        $ask !== null => ['do' => 'ask', 'name' => $ask] + (in_array($ask, $anew, true) ? ['own' => true] : []),
         $restart !== null => ['do' => 'restart'],
         $unsure !== null => ['do' => 'unsure', 'name' => $unsure],
         default => ['do' => 'start', 'pools' => $of['pool'] ?? [], 'none' => $of['none'] ?? []],

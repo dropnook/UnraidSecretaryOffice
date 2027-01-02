@@ -2,23 +2,138 @@
 declare(strict_types=1);
 
 /*
- * Dr. Hippocrash says ONE thing about a disk, wherever he is asked: the reception, the consulting hours, the disk record, the operating table — with the array running and stopped. Here every state a partition table can be in is made on
+ * Dr. Hippocrash says ONE thing about a disk, wherever he is asked: the reception, the consulting hours, the disk record, the sheet, the operating table, the notice above every page — with the array running and stopped. Here every state a partition table can be in is made on
  * the bench's disks (tests/hippoop-tests.php), the agent looks, and the page's own code (desk.js, under node, with a stand-in for core.js that hands back the keys of its sentences) shows it at every place. What each place advises is then
  * compared with the table below, and no two of them may contradict each other.
  */
 
-/** What a sentence or a button advises, by its key. A key that isn't here advises nothing */
+/** What a sentence or a button advises, by its key. One that stands neither here nor in HIPPO_QUIET turns the test red: whoever writes a new one says here what it advises */
 const HIPPO_SAYS = [
-    'board.stay' => 'no-restart', 'board.stay_op' => 'no-restart', 'board.lag' => 'restart', 'board.lag_later' => 'no-restart', 'op.next.restart' => 'restart', 'op.undone_reboot' => 'restart', 
-    'board.back_op' => 'operate', 'op.to' => 'operate', 'op.go' => 'operate', 'file.todo.operate' => 'operate', 'op.next.first' => 'this-first',
+    'board.stay' => 'no-restart', 'board.stay_op' => 'no-restart', 'board.lag' => 'restart', 'board.lag_later' => 'no-restart', 'op.next.restart' => 'restart', 'op.undone_reboot' => 'restart', 'still_restart' => 'restart',
+    'board.back_op' => 'operate', 'op.to' => 'operate', 'op.go' => 'operate', 'file.todo.operate' => 'operate', 'sheet.op' => 'operate', 'op.next.first' => 'this-first',
     'board.back' => 'sheet', 'op.by_sheet' => 'sheet', 'file.todo.sheet' => 'sheet',
-    'board.ask' => 'forum', 'op.by_forum' => 'forum', 'file.todo.forum' => 'forum', 'op.next.ask' => 'forum', 'op.next.new' => 'forum',
-    'op.next.start' => 'start', 'op.next.start_pools' => 'start-but-never-format', 'op.next.missing' => 'no-start', 'op.next.unsure' => 'you-decide', 'op.next.start_none' => 'start-with-care',
-    'op.next.files' => 'open-files', 'op.next.examine' => 'examine', 'op.next.parity' => 'parity', 'board.exam_more' => 'examine', 'board.exam_ask' => 'examine', 'op.bad_runs' => 'examine', 'file.todo.examine' => 'examine',
+    'board.ask' => 'forum', 'op.by_forum' => 'forum', 'file.todo.forum' => 'forum', 'op.next.ask' => 'forum', 'op.next.ask_own' => 'forum-unless-mine', 'op.next.new' => 'forum', 'sheet.ask' => 'forum',
+    'op.next.start' => 'start', 'op.next.start_pools' => 'start-but-never-format', 'op.next.missing' => 'no-start', 'op.next.unsure' => 'you-decide', 'op.next.start_none' => 'start-with-care', 'still_waits' => 'not-yet', 'still_unsure' => 'read-first',
+    'op.next.files' => 'open-files', 'op.next.examine' => 'examine', 'op.next.parity' => 'parity', 'board.exam_more' => 'examine', 'board.exam_ask' => 'examine-first', 'op.bad_runs' => 'examine-first', 'file.todo.examine' => 'examine-first', 'bubble.table_exam' => 'examine-first',
     'file.todo.wait' => 'wait', 'op.no.placed' => 'wait', 'op.broken' => 'look-again', 'op.half' => 'again-or-undo', 'op.undo_half' => 'forum', 'op.astray_do' => 'forum', 'op.broken_undo' => 'look-again', 'op.look_first' => 'look', 'op.next.look' => 'look', 'file.mine' => 'that-was-me', 'op.copy' => 'no-hurry',
+    'bubble.table_case' => 'can-help', 'bubble.table_ready' => 'can-help', 'bubble.table_cant' => 'cannot-help', 'bubble.table' => 'nobody', 'op.none' => 'none-needed', 'bubble.ok' => 'nobody',
 ];
 /** … never both on one page, nor at two places for the same disk */
-const HIPPO_NEVER = [['restart', 'no-restart'], ['start', 'no-start'], ['start', 'this-first'], ['operate', 'forum'], ['operate', 'sheet'], ['sheet', 'forum'], ['start', 'forum'], ['restart', 'operate'], ['restart', 'this-first'], ['that-was-me', 'operate'], ['wait', 'operate'], ['start', 'look-again'], ['start', 'you-decide'], ['start', 'look']];
+const HIPPO_NEVER = [['restart', 'no-restart'], ['start', 'no-start'], ['start', 'this-first'], ['operate', 'forum'], ['operate', 'sheet'], ['sheet', 'forum'], ['start', 'forum'], ['restart', 'operate'], ['restart', 'this-first'], ['that-was-me', 'operate'], ['wait', 'operate'], ['start', 'look-again'], ['start', 'you-decide'], ['start', 'look'],
+                     ['examine-first', 'operate'], ['examine-first', 'forum'], ['examine-first', 'sheet'], ['examine-first', 'cannot-help'], ['examine-first', 'can-help'], ['can-help', 'cannot-help'], ['can-help', 'forum'], ['can-help', 'sheet'], ['cannot-help', 'operate'], ['start', 'forum-unless-mine'],
+                     ['start', 'not-yet'], ['start', 'read-first'], ['start', 'restart'], ['not-yet', 'start-but-never-format'],
+                     ['nobody', 'operate'], ['nobody', 'forum'], ['nobody', 'sheet'], ['nobody', 'this-first'], ['nobody', 'no-start'], ['nobody', 'you-decide'], ['nobody', 'forum-unless-mine'], ['nobody', 'examine-first'], ['nobody', 'again-or-undo'], ['nobody', 'that-was-me'],
+                     ['none-needed', 'this-first'], ['none-needed', 'forum'], ['none-needed', 'sheet'], ['none-needed', 'no-start'], ['none-needed', 'you-decide'], ['none-needed', 'look-again'], ['none-needed', 'examine-first']];
+/** His sentences that advise nothing about a table, or hold on any day. Ends in a dot: all below it */
+const HIPPO_QUIET = [
+    'board.leave', 'board.stake', 'board.step', 'board.diag', 'board.forum', 'board.more', 'board.above', 'board.to_sheet', 'board.format', 'board.safe_op', 'board.sheet', 'board.head', 'board.head_only', 'board.head_calm', 'board.diag_too', 'board.copy', 'board.reads', 'board.wear', 'board.crc', 'board.table_changed', 'board.table_less',
+    'op.title', 'op.what', 'op.helps', 'op.helps_gone', 'op.helps_other', 'op.helps_files', 'op.not', 'op.not_format', 'op.not_files', 'op.not_pool', 'op.none_seen', 'op.none_at', 'op.none_yet', 'op.state.', 'op.no.', 'op.no_undo.', 'op.line.', 'op.look', 'op.again', 'op.look_text', 'op.at', 'op.fine', 'op.auto', 'op.rest', 'op.found', 'op.away', 'op.luks',
+    'op.today', 'op.today_none', 'op.now_other', 'op.now_torn', 'op.good', 'op.good_is', 'op.exact', 'op.writes', 'op.bytes_start', 'op.bytes_both', 'op.saves', 'op.saves_text', 'op.failed', 'op.failed_undo', 'op.past', 'op.back', 'op.next_title', 'op.tail', 'op.astray', 'op.bad', 'op.undone', 'op.files', 'op.left', 'op.undo', 'op.no_log',
+    'file.todo.again', 'bubble.aged', 'bubble.back', 'bubble.look', 'bubble.wait', 'bubble.unseen', 'bubble.new', 'bubble.crc', 'bubble.table_stopped',
+    'sheet.show', 'sheet.back', 'sheet.download', 'sheet.keep', 'sheet.title', 'sheet.sub', 'sheet.first', 'sheet.f1', 'sheet.f2', 'sheet.f3', 'sheet.f4', 'sheet.places', 'sheet.only_if', 'sheet.parity', 'sheet.col.', 'sheet.no_fs', 'sheet.unseen', 'sheet.on_paper', 'sheet.how', 'sheet.paste', 'sheet.w1', 'sheet.w2', 'sheet.w3', 'sheet.w4', 'sheet.w5', 'sheet.w5_head',
+    'sheet.steps', 'sheet.t1', 'sheet.t2', 'sheet.t3', 'sheet.open', 'sheet.not', 'sheet.not_table', 'sheet.not_marks', 'sheet.limit', 'sheet.do.', 'sheet.should', 'sheet.marks', 'sheet.m0', 'sheet.m1', 'sheet.m2', 'sheet.m3', 'sheet.m4', 'sheet.m5', 'sheet.a1', 'sheet.a2', 'sheet.without', 'sheet.no_pool', 'sheet.no_other', 'sheet.no_moved', 'sheet.no_kind', 'sheet.no_parity', 'sheet.no_way', 'sheet.marked',
+];
+/** May the array be started: word for word, for a «not» more or less is the whole difference, and no key shows it */
+const HIPPO_START = [
+    'op.next.start' => [
+        'en' => 'You can start the array.',
+        'de' => 'Du kannst das Array starten.',
+        'it' => 'Puoi avviare l\'array.',
+        'fr' => 'Tu peux démarrer l\'array.',
+        'es' => 'Puedes iniciar el array.',
+    ],
+    'op.next.start_pools' => [
+        'en' => ['one' => 'You can start the array. Never press ⟦Format⟧ for this pool: {names}.', 'other' => 'You can start the array. Never press ⟦Format⟧ for these pools: {names}.'],
+        'de' => ['one' => 'Du kannst das Array starten. Drück bei diesem Pool nie auf ⟦Format⟧: {names}.', 'other' => 'Du kannst das Array starten. Drück bei diesen Pools nie auf ⟦Format⟧: {names}.'],
+        'it' => ['one' => 'Puoi avviare l\'array. Per questo pool non premere mai ⟦Format⟧: {names}.', 'other' => 'Puoi avviare l\'array. Per questi pool non premere mai ⟦Format⟧: {names}.'],
+        'fr' => ['one' => 'Tu peux démarrer l\'array. Pour ce pool, ne clique jamais sur ⟦Format⟧ : {names}.', 'other' => 'Tu peux démarrer l\'array. Pour ces pools, ne clique jamais sur ⟦Format⟧ : {names}.'],
+        'es' => ['one' => 'Puedes iniciar el array. En este pool nunca pulses ⟦Format⟧: {names}.', 'other' => 'Puedes iniciar el array. En estos pools nunca pulses ⟦Format⟧: {names}.'],
+    ],
+    'op.next.start_none' => [
+        'en' => ['one' => 'I have never examined {names}. If its table is missing, don\'t start the array and ask in the Unraid forum.', 'other' => 'I have never examined {names}. If one of them has no table, don\'t start the array and ask in the Unraid forum.'],
+        'de' => ['one' => '{names} habe ich nie untersucht. Fehlt ihr die Tabelle, starte das Array nicht und frag im Unraid-Forum.', 'other' => '{names} habe ich nie untersucht. Fehlt einer davon die Tabelle, starte das Array nicht und frag im Unraid-Forum.'],
+        'it' => ['one' => 'Non ho mai controllato {names}. Se gli manca la tabella, non avviare l\'array e chiedi nel forum di Unraid.', 'other' => 'Non ho mai controllato {names}. Se a uno di loro manca la tabella, non avviare l\'array e chiedi nel forum di Unraid.'],
+        'fr' => ['one' => 'Je n\'ai jamais examiné {names}. S\'il lui manque la table, ne démarre pas l\'array et demande sur le forum Unraid.', 'other' => 'Je n\'ai jamais examiné {names}. S\'il manque la table à l\'un d\'eux, ne démarre pas l\'array et demande sur le forum Unraid.'],
+        'es' => ['one' => 'Nunca he examinado {names}. Si le falta la tabla, no inicies el array y pregunta en el foro de Unraid.', 'other' => 'Nunca he examinado {names}. Si a uno de ellos le falta la tabla, no inicies el array y pregunta en el foro de Unraid.'],
+    ],
+    'op.next.look' => [
+        'en' => 'Let me look at your disks first, and don\'t start the array yet.',
+        'de' => 'Lass mich zuerst deine Disks anschauen, und starte das Array noch nicht.',
+        'it' => 'Prima fammi guardare i tuoi dischi, e non avviare ancora l\'array.',
+        'fr' => 'Laisse-moi d\'abord regarder tes disques, et ne démarre pas encore l\'array.',
+        'es' => 'Déjame mirar primero tus discos, y no inicies todavía el array.',
+    ],
+    'op.next.missing' => [
+        'en' => 'Don\'t start the array yet: {name} is missing or has no place, and its table was not in order. Connect it, give it its old place and let me look again.',
+        'de' => 'Starte das Array noch nicht: {name} fehlt oder hat keinen Platz, und ihre Tabelle war nicht in Ordnung. Schliess sie an, gib ihr ihren alten Platz und lass mich nochmals schauen.',
+        'it' => 'Non avviare ancora l\'array: {name} manca o non ha un posto, e la sua tabella non era a posto. Collegalo, ridagli il suo vecchio posto e fammi guardare di nuovo.',
+        'fr' => 'Ne démarre pas encore l\'array : {name} manque ou n\'a pas de place, et sa table n\'était pas en ordre. Branche-le, redonne-lui son ancienne place et laisse-moi regarder à nouveau.',
+        'es' => 'No inicies todavía el array: {name} falta o no tiene lugar, y su tabla no estaba bien. Conéctalo, devuélvele su antiguo lugar y déjame mirar otra vez.',
+    ],
+    'op.next.first' => [
+        'en' => 'Don\'t start the array yet: {name} comes first.',
+        'de' => 'Starte das Array noch nicht: Zuerst ist {name} dran.',
+        'it' => 'Non avviare ancora l\'array: prima tocca a {name}.',
+        'fr' => 'Ne démarre pas encore l\'array : {name} passe d\'abord.',
+        'es' => 'No inicies todavía el array: primero va {name}.',
+    ],
+    'op.next.ask' => [
+        'en' => 'Don\'t start the array: I can\'t help with {name}. Ask in the Unraid forum first.',
+        'de' => 'Starte das Array nicht: Bei {name} kann ich nicht helfen. Frag zuerst im Unraid-Forum.',
+        'it' => 'Non avviare l\'array: con {name} non posso aiutare. Chiedi prima nel forum di Unraid.',
+        'fr' => 'Ne démarre pas l\'array : pour {name}, je ne peux pas aider. Demande d\'abord sur le forum Unraid.',
+        'es' => 'No inicies el array: con {name} no puedo ayudar. Pregunta primero en el foro de Unraid.',
+    ],
+    'op.next.ask_own' => [
+        'en' => 'Don\'t start the array: what is on {name} today isn\'t what the record says. Ask in the Unraid forum first. Only if you formatted it yourself is that fine: then start the array and press «{ok}» in the disk record.',
+        'de' => 'Starte das Array nicht: Auf {name} steht heute etwas anderes als in der Akte. Frag zuerst im Unraid-Forum. Nur wenn du sie selbst neu formatiert hast, ist das in Ordnung: Dann starte das Array und drück in der Disk-Akte «{ok}».',
+        'it' => 'Non avviare l\'array: su {name} oggi c\'è qualcosa di diverso da quanto dice la scheda. Chiedi prima nel forum di Unraid. Va bene solo se l\'hai formattato tu: allora avvia l\'array e premi «{ok}» nella scheda dei dischi.',
+        'fr' => 'Ne démarre pas l\'array : sur {name}, il y a aujourd\'hui autre chose que dans la fiche. Demande d\'abord sur le forum Unraid. C\'est normal seulement si tu l\'as formaté toi-même : démarre alors l\'array et clique sur «{ok}» dans la fiche des disques.',
+        'es' => 'No inicies el array: en {name} hay hoy algo distinto de lo que dice la ficha. Pregunta primero en el foro de Unraid. Solo si lo formateaste tú está bien: entonces inicia el array y pulsa «{ok}» en la ficha de los discos.',
+    ],
+    'op.next.new' => [
+        'en' => 'Don\'t start the array: Unraid takes {name} for a new disk and empties it at the start. Ask in the Unraid forum first.',
+        'de' => 'Starte das Array nicht: Unraid hält {name} für eine neue Disk und leert sie beim Start. Frag zuerst im Unraid-Forum.',
+        'it' => 'Non avviare l\'array: Unraid considera {name} un disco nuovo e lo svuota all\'avvio. Chiedi prima nel forum di Unraid.',
+        'fr' => 'Ne démarre pas l\'array : Unraid prend {name} pour un nouveau disque et le vide au démarrage. Demande d\'abord sur le forum Unraid.',
+        'es' => 'No inicies el array: Unraid toma {name} por un disco nuevo y lo vacía al iniciar. Pregunta primero en el foro de Unraid.',
+    ],
+    'op.next.unsure' => [
+        'en' => 'I don\'t know whether the table of {name} is in order, the reason is below. Only start the array if the disk ran normally last time and nobody has changed anything on it since. If it then says «Unmountable», format nothing.',
+        'de' => 'Ob die Tabelle von {name} in Ordnung ist, weiss ich nicht, der Grund steht unten. Starte das Array nur, wenn die Disk zuletzt normal lief und seither niemand etwas an ihr geändert hat. Steht danach «Unmountable» bei ihr, formatiere nichts.',
+        'it' => 'Non so se la tabella di {name} è a posto, il motivo è scritto sotto. Avvia l\'array solo se l\'ultima volta il disco funzionava normalmente e da allora nessuno ha cambiato nulla. Se poi compare «Unmountable», non formattare nulla.',
+        'fr' => 'Je ne sais pas si la table de {name} est en ordre, la raison est plus bas. Ne démarre l\'array que si le disque marchait normalement la dernière fois et que personne n\'y a rien changé depuis. S\'il affiche ensuite «Unmountable», ne formate rien.',
+        'es' => 'No sé si la tabla de {name} está bien, el motivo está abajo. Inicia el array solo si el disco funcionaba con normalidad la última vez y nadie ha cambiado nada en él desde entonces. Si después pone «Unmountable», no formatees nada.',
+    ],
+    'op.next.restart' => [
+        'en' => 'Restart the server once: it doesn\'t know the good table yet.',
+        'de' => 'Starte den Server einmal neu: Er kennt die gute Tabelle noch nicht.',
+        'it' => 'Riavvia una volta il server: non conosce ancora la tabella buona.',
+        'fr' => 'Redémarre le serveur une fois : il ne connaît pas encore la bonne table.',
+        'es' => 'Reinicia el servidor una vez: todavía no conoce la tabla buena.',
+    ],
+    'still_waits' => [
+        'en' => 'Don\'t start the array yet: a disk is waiting at Dr. Hippocrash\'s.',
+        'de' => 'Starte das Array noch nicht: Bei Dr. Hippocrash wartet eine Disk.',
+        'it' => 'Non avviare ancora l\'array: da Dr. Hippocrash aspetta un disco.',
+        'fr' => 'Ne démarre pas encore l\'array : un disque attend chez Dr. Hippocrash.',
+        'es' => 'No inicies todavía el array: un disco espera en la consulta de Dr. Hippocrash.',
+    ],
+    'still_restart' => [
+        'en' => 'Restart the server once before you start the array. Dr. Hippocrash says why.',
+        'de' => 'Starte den Server einmal neu, bevor du das Array startest. Warum, steht bei Dr. Hippocrash.',
+        'it' => 'Riavvia una volta il server prima di avviare l\'array. Il perché lo dice Dr. Hippocrash.',
+        'fr' => 'Redémarre le serveur une fois avant de démarrer l\'array. Dr. Hippocrash dit pourquoi.',
+        'es' => 'Reinicia el servidor una vez antes de iniciar el array. Dr. Hippocrash dice por qué.',
+    ],
+    'still_unsure' => [
+        'en' => 'Before you start the array, read at Dr. Hippocrash\'s what goes for one of your disks.',
+        'de' => 'Lies bei Dr. Hippocrash, was für eine deiner Disks gilt, bevor du das Array startest.',
+        'it' => 'Prima di avviare l\'array, leggi da Dr. Hippocrash che cosa vale per uno dei tuoi dischi.',
+        'fr' => 'Avant de démarrer l\'array, lis chez Dr. Hippocrash ce qui vaut pour l\'un de tes disques.',
+        'es' => 'Antes de iniciar el array, lee en la consulta de Dr. Hippocrash qué vale para uno de tus discos.',
+    ],
+];
 
 /** The page's code under node: [state => [place => the keys of everything that stands there]] */
 function hippoAdvicePage(string $tmp, array $states): array
@@ -83,6 +198,9 @@ const open = (id) => {
     if (stopped) { stopped = false; answer = { ok: false }; await show('').then((x) => x[1]()); continue; }
     const [consult, off2] = await show('');
     out[name] = { reception: keys((await desk.reception()).bubble), consult: [...new Set([...consult, ...keys(open('patients'))])], record: keys(open('file')), table };
+    let turn = null;
+    const button = (k) => { turn = null; walk(parts.find((x) => x.id === 'file').section(), (x) => { if (x.tag === 'button' && x.textContent.includes(`‹${k}›`)) turn = x; }); return turn; };
+    if (button('sheet.show')) { turn.onclick(); out[name].sheet = keys(open('file')); button('sheet.back').onclick(); }
     off2();
   }
   console.log(JSON.stringify(out));
@@ -111,12 +229,18 @@ function testHippoRules(): void
         'broken off' => [['do' => 'look', 'name' => 'tank'], [$ok], [], true, ['name' => 'tank', 'broken' => true]], 'half written' => [['do' => 'first', 'name' => 'tank'], [$ok], [], true, ['name' => 'tank', 'broken' => false]],
         'he can help with one' => [['do' => 'first', 'name' => 'tank'], [$row('cache', 'gone', 'sheet'), $row('tank', 'gone', 'operate')]], 'the sheet can' => [['do' => 'first', 'name' => 'cache'], [$row('disk1', 'gone', 'forum', ['place' => 'data']), $row('cache', 'gone', 'sheet')]],
         'somebody has one open, so he could not look' => [['do' => 'first', 'name' => 'tank'], [$ok, $row('tank', 'unknown', null, ['cant' => 'held_zfs'])]], 'an array disk nobody can help' => [['do' => 'ask', 'name' => 'disk2'], [$row('disk2', 'gone', 'forum', ['place' => 'data'])]],
+        'one laid out anew: fine if that was the user' => [['do' => 'ask', 'name' => 'disk2', 'own' => true], [$ok, $row('disk2', 'changed', 'forum', ['place' => 'data'])]],
         'one of a pool of two' => [['do' => 'ask', 'name' => 'tank'], [$row('tank', 'gone', 'forum', ['mates' => 2])]], 'a pool\'s only disk' => [['do' => 'start', 'pools' => ['tank'], 'none' => []], [$ok, $row('tank', 'gone', 'forum')]],
         'the kernel has another table' => [['do' => 'restart'], [$row('disk1', 'lag', 'restart')]], 'Unraid builds one anew' => [['do' => 'start', 'pools' => [], 'none' => []], [$row('disk1', 'gone', 'wait', ['place' => 'data'])]],
         'one came back, and nobody looked at it' => [['do' => 'look', 'name' => 'disk2'], [$ok, $row('disk2', 'unseen', null, ['place' => 'data'])]], 'one he never examined' => [['do' => 'start', 'pools' => [], 'none' => ['disk2']], [$ok, $row('disk2', 'none', null, ['place' => 'data'])]],
         'the kernel has another table at one, and of another one he knows nothing' => [['do' => 'restart'], [$row('disk1', 'lag', 'restart'), $row('disk2', 'unknown', null, ['place' => 'data', 'cant' => 'errors'])]]];
     foreach ($start as $what => $x) {
         same("hippo rules: may the array be started: $what", $x[0], hippoMayStart($x[1], $x[2] ?? [], $x[3] ?? true, $x[4] ?? null));
+    }
+    require_once OFFICE_DIR . '/src/hippocrash-stopped.php';
+    foreach (['nobody looked yet' => [null, ['do' => 'look']], 'this one first' => ['waits', ['do' => 'look', 'name' => 'tank']], 'he works' => ['works', ['do' => 'start'], ['do' => 'write']], 'he looks' => ['looks', ['do' => 'start'], ['do' => 'look']], 'yes' => [null, ['do' => 'start', 'pools' => [], 'none' => ['disk2']]],
+              'yes, but one pool is never to be formatted' => ['unsure', ['do' => 'start', 'pools' => ['tank']]], 'an answer nobody has thought of' => ['unsure', ['do' => 'brandnew']]] as $what => $x) {
+        same("hippo rules: the notice above every page: $what", $x[0], officeHippoStoppedNotice(['begin' => $x[1], 'job' => $x[2] ?? null]));
     }
 }
 
@@ -205,65 +329,83 @@ function testHippoAdvice(): void
     };
     $undo = fn (HippoOpBench $o) => $o->job('undo', hippoOps()[0]['op']);
     // state: [which table the disks have, what happens, what the page is to advise — running: everywhere the same, unless a place has its own line]
-    $gone = ['consult' => 'no-restart operate', 'record' => 'operate', 'table' => 'no-restart operate'];
+    $gone = ['consult' => 'no-restart operate', 'record' => 'operate', 'table' => 'can-help no-restart operate', 'sheet' => 'operate'];
+    $well = ['consult' => 'nobody', 'table' => 'nobody none-needed'];
     $runs = [
-        'nothing happened' => ['mbr', fn ($o) => $exam($o), []],
+        'nothing happened' => ['mbr', fn ($o) => $exam($o), $well],
         'its table is gone' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'zero', false); $exam($o); }, $gone],
         'its table is gone, a GPT' => ['gpt', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); }, $gone],
         'a foreign table, and the server knows it' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'foreign'); $exam($o); }, $gone],
         'a foreign table, and the server still works with the old one' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'foreign', false); $exam($o); }, $gone],
         'a pool\'s disk, a foreign table' => ['gpt', function ($o) use ($exam) { $o->accident('sdh', 'foreign'); $exam($o); }, $gone],
-        'a pool\'s disk, its table gone, started since' => ['gpt', function ($o) use ($exam, $shut) { $o->accident('sdh', 'zero'); $GLOBALS['hippoBoot'] = 'boot-2'; $o->ini['tank'] = $shut + $o->ini['tank']; $o->up(); }, ['consult' => 'operate', 'record' => 'operate', 'table' => 'operate']],
-        'another table that leads to the same files' => ['mbr', function ($o) use ($exam, $mine) { $mine($o, 'sdc'); $exam($o); }, []],
-        'laid out anew, with another file system in it' => ['mbr', function ($o) use ($exam, $other) { $other($o, 'sdc'); $exam($o); }, ['consult' => 'that-was-me', 'record' => 'that-was-me', 'table' => 'that-was-me']],
-        'the good table is there, the server works with another' => ['mbr', function ($o) use ($exam, $back) { $back($o); $exam($o); }, ['consult' => 'restart', 'table' => 'restart']],
-        'its table is gone and its mark: only the sheet' => ['mbr', function ($o) use ($exam, $bare) { $bare($o, 'sdc'); $o->accident('sdc', 'zero', false); $exam($o); }, ['consult' => 'no-restart sheet', 'record' => 'sheet', 'table' => 'no-restart sheet']],
-        'its table is gone and its file system: nobody here' => ['mbr', function ($o) use ($exam, $hole) { $hole($o, 'sdc'); $o->accident('sdc', 'zero', false); $exam($o); }, ['consult' => 'forum no-restart', 'record' => 'forum', 'table' => 'forum no-restart']],
-        'operated, and it is back' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); $o->stop(); $o->operate('disk1'); $o->up(); }, ['consult' => 'examine open-files parity', 'table' => 'examine open-files parity']],
-        'operated, and examined since' => ['gpt', function ($o) use ($exam) { $o->accident('sdh', 'zero'); $exam($o); $o->stop(); $o->operate('tank'); $x = json_decode((string) file_get_contents(hippoOpLog()), true); $x['ops'][0]['at'] -= 3600; file_put_contents(hippoOpLog(), json_encode($x)); $exam($o); }, []],
-        'operated, the server needs a start, and only the array got one' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'foreign'); $exam($o); $o->stop(); $o->told = 1; $o->operate('disk1'); $o->up(); }, ['consult' => 'parity restart', 'table' => 'parity restart']],
+        'a pool\'s disk, its table gone, started since' => ['gpt', function ($o) use ($exam, $shut) { $o->accident('sdh', 'zero'); $GLOBALS['hippoBoot'] = 'boot-2'; $o->ini['tank'] = $shut + $o->ini['tank']; $o->up(); }, ['consult' => 'operate', 'record' => 'operate', 'table' => 'can-help operate', 'sheet' => 'operate']],
+        'another table that leads to the same files' => ['mbr', function ($o) use ($exam, $mine) { $mine($o, 'sdc'); $exam($o); }, $well],
+        'laid out anew, with another file system in it' => ['mbr', function ($o) use ($exam, $other) { $other($o, 'sdc'); $exam($o); }, ['consult' => 'that-was-me', 'record' => 'that-was-me', 'table' => 'cannot-help that-was-me']],
+        'the good table is there, the server works with another' => ['mbr', function ($o) use ($exam, $back) { $back($o); $exam($o); }, ['consult' => 'restart', 'table' => 'cannot-help restart']],
+        'its table is gone and its mark: only the sheet' => ['mbr', function ($o) use ($exam, $bare) { $bare($o, 'sdc'); $o->accident('sdc', 'zero', false); $exam($o); }, ['consult' => 'no-restart sheet', 'record' => 'sheet', 'table' => 'cannot-help no-restart sheet']],
+        'its table is gone and its file system: nobody here' => ['mbr', function ($o) use ($exam, $hole) { $hole($o, 'sdc'); $o->accident('sdc', 'zero', false); $exam($o); }, ['consult' => 'forum no-restart', 'record' => 'forum', 'table' => 'cannot-help forum no-restart', 'sheet' => 'forum']],
+        'operated, and it is back' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); $o->stop(); $o->operate('disk1'); $o->up(); }, ['consult' => 'examine open-files parity', 'table' => 'examine none-needed open-files parity']],
+        'operated, and examined since' => ['gpt', function ($o) use ($exam) { $o->accident('sdh', 'zero'); $exam($o); $o->stop(); $o->operate('tank'); $x = json_decode((string) file_get_contents(hippoOpLog()), true); $x['ops'][0]['at'] -= 3600; file_put_contents(hippoOpLog(), json_encode($x)); $exam($o); }, $well],
+        'operated, the server needs a start, and only the array got one' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'foreign'); $exam($o); $o->stop(); $o->told = 1; $o->operate('disk1'); $o->up(); }, ['consult' => 'parity restart', 'table' => 'none-needed parity restart']],
         'taken back' => ['mbr', function ($o) use ($exam, $undo) { $o->accident('sdc', 'zero'); $exam($o); $o->stop(); $o->operate('disk1'); $undo($o); $o->up(); }, $gone],
         'broken off before anything was written' => ['mbr', function ($o) use ($exam) {
             $o->accident('sdc', 'zero'); $exam($o); $o->stop(); $o->before['write'] = function ($o): void { $o->before = []; throw new RuntimeException('killed'); }; $o->operate('disk1'); $o->up();
-        }, ['consult' => 'examine no-restart operate', 'record' => 'operate', 'table' => 'examine no-restart operate']],
-        'only a GPT\'s second copy is missing' => ['gpt', function ($o) use ($exam) { $o->accident('sdc', 'end'); $exam($o); }, []],
+        }, ['consult' => 'examine-first no-restart', 'record' => 'examine-first', 'table' => 'examine-first no-restart']],
+        'only a GPT\'s second copy is missing' => ['gpt', function ($o) use ($exam) { $o->accident('sdc', 'end'); $exam($o); }, $well],
         'the server works with another table at one disk, and at a second one it is gone' => ['gpt', function ($o) use ($exam, $back) { $back($o); $o->accident('sdh', 'foreign'); $exam($o); }, $gone],
-        'he looked with the array stopped and can\'t help, and the array was started' => ['gpt', function ($o) use ($exam, $shut) { $exam($o); $o->b->write('sdh', HIPPO_MIB, str_repeat("\0", 2 * HIPPO_MIB)); $o->accident('sdh', 'zero'); $o->stop(); $o->job('look'); $o->kernel('sdh'); $o->ini['tank'] = $shut + $o->ini['tank']; $o->up(); }, ['consult' => 'examine forum', 'record' => 'forum', 'table' => 'examine forum']],
-        'operated and examined since, parity is still due, and another disk is ill now' => ['gpt', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); $o->stop(); $o->operate('disk1'); $x = json_decode((string) file_get_contents(hippoOpLog()), true); $x['ops'][0]['at'] -= 3600; file_put_contents(hippoOpLog(), json_encode($x)); $o->accident('sdh', 'zero'); $exam($o); }, ['consult' => 'operate', 'record' => 'operate', 'table' => 'operate']],
-        'operated, and it can\'t be mounted' => ['gpt', function ($o) use ($exam, $shut) { $o->accident('sdc', 'zero'); $exam($o); $o->stop(); $o->operate('disk1'); $GLOBALS['hippoBoot'] = 'boot-2'; $o->ini['disk1'] = $shut + $o->ini['disk1']; $o->up(); }, ['consult' => 'examine', 'table' => 'examine']],
-        'Unraid builds it anew' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); $o->ini['disk1']['status'] = 'DISK_INVALID'; $o->up(); }, ['record' => 'wait']],
+        'he looked with the array stopped and can\'t help, and the array was started' => ['gpt', function ($o) use ($exam, $shut) { $exam($o); $o->b->write('sdh', HIPPO_MIB, str_repeat("\0", 2 * HIPPO_MIB)); $o->accident('sdh', 'zero'); $o->stop(); $o->job('look'); $o->kernel('sdh'); $o->ini['tank'] = $shut + $o->ini['tank']; $o->up(); }, ['consult' => 'examine forum', 'record' => 'forum', 'table' => 'cannot-help examine forum', 'sheet' => 'forum']],
+        'operated and examined since, parity is still due, and another disk is ill now' => ['gpt', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); $o->stop(); $o->operate('disk1'); $x = json_decode((string) file_get_contents(hippoOpLog()), true); $x['ops'][0]['at'] -= 3600; file_put_contents(hippoOpLog(), json_encode($x)); $o->accident('sdh', 'zero'); $exam($o); }, ['consult' => 'operate', 'record' => 'operate', 'table' => 'can-help operate', 'sheet' => 'operate']],
+        'operated, and it can\'t be mounted' => ['gpt', function ($o) use ($exam, $shut) { $o->accident('sdc', 'zero'); $exam($o); $o->stop(); $o->operate('disk1'); $GLOBALS['hippoBoot'] = 'boot-2'; $o->ini['disk1'] = $shut + $o->ini['disk1']; $o->up(); }, ['consult' => 'examine', 'table' => 'examine none-needed']],
+        'Unraid builds it anew' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); $o->ini['disk1']['status'] = 'DISK_INVALID'; $o->up(); }, ['record' => 'wait', 'table' => 'nobody none-needed']],
+        'the way back broken off, and the array was started' => ['mbr', function ($o) use ($exam, $undo) {
+            $o->accident('sdc', 'zero'); $exam($o); $o->stop(); $o->operate('disk1'); $o->before['undo'] = function ($o): void { $o->before = []; throw new RuntimeException('killed'); }; $undo($o); $o->up();
+        }, ['consult' => 'examine-first no-restart', 'record' => 'examine-first', 'table' => 'examine-first no-restart']],
+        'its table is gone, and it has read errors' => ['mbr', function ($o) use ($exam) { $o->ini['disk1']['numErrors'] = '3'; $o->accident('sdc', 'zero'); $exam($o); }, ['consult' => 'forum no-restart', 'record' => 'forum', 'table' => 'cannot-help forum no-restart', 'sheet' => 'forum']],
     ];
     $stops = [
         'nobody looked yet' => ['mbr', fn ($o) => null, 'look'],
-        'nothing happened' => ['mbr', fn ($o) => $o->job('look'), 'start'],
-        'its table is gone' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->job('look'); }, 'operate this-first'],
-        'a foreign table on a pool\'s disk' => ['gpt', function ($o) { $o->accident('sdh', 'foreign'); $o->job('look'); }, 'operate this-first'],
-        'another table that leads to the same files' => ['mbr', function ($o) use ($mine) { $mine($o, 'sdc'); $o->job('look'); }, 'start'],
-        'laid out anew, with another file system in it' => ['mbr', function ($o) use ($other) { $other($o, 'sdc'); $o->job('look'); }, 'forum'],
-        'the good table is there, the server works with another' => ['mbr', function ($o) use ($back) { $back($o); $o->job('look'); }, 'restart'],
-        'its table is gone and its mark: only the sheet' => ['mbr', function ($o) use ($bare) { $bare($o, 'sdc'); $o->accident('sdc', 'zero'); $o->job('look'); }, 'sheet this-first'],
-        'a disk that was ill is back at its place, and nobody looked yet' => ['mbr', function ($o) use ($exam, $away) { $o->accident('sdc', 'zero'); $exam($o); hippoAdviceRuns($o); $o->stop(); $was = $o->ini['disk1']; $away($o); $o->job('look'); $o->ini['disk1'] = $was; $o->again(); }, 'look'],
-        'its table went with the array stopped, he saw it, and its place is empty now' => ['mbr', function ($o) use ($away) { $o->accident('sdc', 'zero'); $o->job('look'); $away($o); $o->job('look'); }, 'no-start'],
-        'read errors' => ['mbr', function ($o) { $o->ini['disk1']['numErrors'] = '3'; $o->again(); $o->accident('sdc', 'zero'); $o->job('look'); }, 'you-decide'],
-        'two disks change places' => ['mbr', function ($o) { $f = json_decode((string) file_get_contents(hippoFlashFile()), true); $f['disks']['MODEL_SERIAL-disk1']['name'] = 'disk7'; file_put_contents(hippoFlashFile(), json_encode($f)); $o->accident('sdc', 'zero'); $o->job('look'); }, 'you-decide'],
-        'Unraid takes it for a new one, and parity works' => ['mbr', function ($o) { $o->ini['disk1']['status'] = 'DISK_NEW'; $o->again(); $o->accident('sdc', 'zero'); $o->job('look'); }, 'forum'],
-        'a disk he never examined' => ['mbr', function ($o) { $f = json_decode((string) file_get_contents(hippoFlashFile()), true); unset($f['disks']['MODEL_SERIAL-disk1']); file_put_contents(hippoFlashFile(), json_encode($f)); $o->job('look'); }, 'start start-with-care'],
-        'an array\'s disk, its file system gone too' => ['mbr', function ($o) use ($hole) { $hole($o, 'sdc'); $o->accident('sdc', 'zero'); $o->job('look'); }, 'forum'],
-        'a pool\'s disk, its file system gone too' => ['gpt', function ($o) { $o->b->write('sdh', HIPPO_MIB, str_repeat("\0", 2 * HIPPO_MIB)); $o->accident('sdh', 'zero'); $o->job('look'); }, 'forum start-but-never-format'],
-        'operated, and it is back' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->operate('disk1'); }, 'parity start'],
-        'operated, and another disk is still ill' => ['gpt', function ($o) { $o->accident('sdc', 'zero'); $o->accident('sdh', 'zero'); $o->operate('disk1'); $o->job('look'); }, 'operate this-first'],
-        'operated, the array ran since, and another disk is ill now' => ['gpt', function ($o) { $o->accident('sdh', 'zero'); $o->operate('tank'); $o->var['sbEvents'] = '54'; $o->again(); $o->accident('sdc', 'zero'); $o->job('look'); }, 'operate this-first'],
-        'operated, the array ran since, parity is still due, and another disk is ill now' => ['gpt', function ($o) { $o->accident('sdc', 'zero'); $o->operate('disk1'); $o->var['sbEvents'] = '54'; $o->again(); $o->accident('sdh', 'zero'); $o->job('look'); }, 'operate this-first'],
-        'operated, the array ran since, parity is still due, and a pool is beyond his help now' => ['gpt', function ($o) { $o->accident('sdc', 'zero'); $o->operate('disk1'); $o->var['sbEvents'] = '54'; $o->again(); $o->b->write('sdh', HIPPO_MIB, str_repeat("\0", 2 * HIPPO_MIB)); $o->accident('sdh', 'zero'); $o->job('look'); }, 'forum start-but-never-format'],
-        'operated, and the server needs a start' => ['mbr', function ($o) { $o->accident('sdc', 'foreign'); $o->told = 1; $o->operate('disk1'); }, 'parity restart'],
-        'broken off before anything was written' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->before['write'] = function ($o): void { $o->before = []; throw new RuntimeException('killed'); }; $o->operate('disk1'); }, 'look look-again operate'],
-        'half written' => ['gpt', function ($o) { $o->accident('sdh', 'zero'); $o->instead['write'] = ['dd if=$GOOD-end of=$DISK', 'false if=$GOOD-end of=$DISK']; $o->operate('tank'); }, 'again-or-undo operate this-first'],
-        'half written, looked at since, and only a second copy is missing' => ['gpt', function ($o) { $o->accident('sdh', 'zero'); $o->instead['write'] = ['dd if=$GOOD-end of=$DISK', 'false if=$GOOD-end of=$DISK']; $o->operate('tank'); $x = json_decode((string) file_get_contents(hippoOpLog()), true); $x['ops'][0]['at'] -= 60; file_put_contents(hippoOpLog(), json_encode($x)); $o->job('look'); }, 'no-hurry operate start'],
-        'the way back broken off' => ['mbr', function ($o) use ($undo) { $o->accident('sdc', 'zero'); $o->operate('disk1'); $o->before['undo'] = function ($o): void { $o->before = []; throw new RuntimeException('killed'); }; $undo($o); }, 'look look-again'],
-        'taken back' => ['mbr', function ($o) use ($undo) { $o->accident('sdc', 'zero'); $o->operate('disk1'); $undo($o); }, 'operate this-first'],
-        'only a GPT\'s second copy is missing' => ['gpt', function ($o) { $o->accident('sdc', 'end'); $o->job('look'); }, 'no-hurry operate start'],
-        'its table was gone, and now he can\'t look at it' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); hippoAdviceRuns($o); $o->stop(); $o->b->say['sdc']['start'] = [1, '']; $o->job('look'); }, 'this-first'],
-        'an ill disk is unplugged' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); hippoAdviceRuns($o); $o->stop(); $o->ini['disk1'] = ['id' => '', 'device' => '', 'status' => 'DISK_NP'] + $o->ini['disk1']; $o->again(); $o->job('look'); }, 'no-start'],
+        'nothing happened' => ['mbr', fn ($o) => $o->job('look'), 'nobody none-needed start'],
+        'its table is gone' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->job('look'); }, 'can-help operate this-first | not-yet'],
+        'a foreign table on a pool\'s disk' => ['gpt', function ($o) { $o->accident('sdh', 'foreign'); $o->job('look'); }, 'can-help operate this-first | not-yet'],
+        'another table that leads to the same files' => ['mbr', function ($o) use ($mine) { $mine($o, 'sdc'); $o->job('look'); }, 'nobody none-needed start'],
+        'laid out anew, with another file system in it' => ['mbr', function ($o) use ($other) { $other($o, 'sdc'); $o->job('look'); }, 'cannot-help forum forum-unless-mine | not-yet'],
+        'the good table is there, the server works with another' => ['mbr', function ($o) use ($back) { $back($o); $o->job('look'); }, 'cannot-help none-needed restart | restart'],
+        'its table is gone and its mark: only the sheet' => ['mbr', function ($o) use ($bare) { $bare($o, 'sdc'); $o->accident('sdc', 'zero'); $o->job('look'); }, 'cannot-help sheet this-first | not-yet'],
+        'a disk that was ill is back at its place, and nobody looked yet' => ['mbr', function ($o) use ($exam, $away) { $o->accident('sdc', 'zero'); $exam($o); hippoAdviceRuns($o); $o->stop(); $was = $o->ini['disk1']; $away($o); $o->job('look'); $o->ini['disk1'] = $was; $o->again(); }, 'look | not-yet'],
+        'its table went with the array stopped, he saw it, and its place is empty now' => ['mbr', function ($o) use ($away) { $o->accident('sdc', 'zero'); $o->job('look'); $away($o); $o->job('look'); }, 'cannot-help no-start | not-yet'],
+        'read errors' => ['mbr', function ($o) { $o->ini['disk1']['numErrors'] = '3'; $o->again(); $o->accident('sdc', 'zero'); $o->job('look'); }, 'cannot-help you-decide | read-first'],
+        'two disks change places' => ['mbr', function ($o) { $f = json_decode((string) file_get_contents(hippoFlashFile()), true); $f['disks']['MODEL_SERIAL-disk1']['name'] = 'disk7'; file_put_contents(hippoFlashFile(), json_encode($f)); $o->accident('sdc', 'zero'); $o->job('look'); }, 'cannot-help you-decide | read-first'],
+        'Unraid takes it for a new one, and parity works' => ['mbr', function ($o) { $o->ini['disk1']['status'] = 'DISK_NEW'; $o->again(); $o->accident('sdc', 'zero'); $o->job('look'); }, 'cannot-help forum | not-yet'],
+        'a disk he never examined' => ['mbr', function ($o) { $f = json_decode((string) file_get_contents(hippoFlashFile()), true); unset($f['disks']['MODEL_SERIAL-disk1']); file_put_contents(hippoFlashFile(), json_encode($f)); $o->job('look'); }, 'nobody start start-with-care'],
+        'an array\'s disk, its file system gone too' => ['mbr', function ($o) use ($hole) { $hole($o, 'sdc'); $o->accident('sdc', 'zero'); $o->job('look'); }, 'cannot-help forum | not-yet'],
+        'a pool\'s disk, its file system gone too' => ['gpt', function ($o) { $o->b->write('sdh', HIPPO_MIB, str_repeat("\0", 2 * HIPPO_MIB)); $o->accident('sdh', 'zero'); $o->job('look'); }, 'cannot-help forum start-but-never-format | read-first'],
+        'operated, and it is back' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->operate('disk1'); }, 'none-needed parity start'],
+        'operated, and another disk is still ill' => ['gpt', function ($o) { $o->accident('sdc', 'zero'); $o->accident('sdh', 'zero'); $o->operate('disk1'); $o->job('look'); }, 'operate this-first | not-yet'],
+        'operated, the array ran since, and another disk is ill now' => ['gpt', function ($o) { $o->accident('sdh', 'zero'); $o->operate('tank'); $o->var['sbEvents'] = '54'; $o->again(); $o->accident('sdc', 'zero'); $o->job('look'); }, 'can-help operate this-first | not-yet'],
+        'operated, the array ran since, parity is still due, and another disk is ill now' => ['gpt', function ($o) { $o->accident('sdc', 'zero'); $o->operate('disk1'); $o->var['sbEvents'] = '54'; $o->again(); $o->accident('sdh', 'zero'); $o->job('look'); }, 'can-help operate this-first | not-yet'],
+        'operated, the array ran since, parity is still due, and a pool is beyond his help now' => ['gpt', function ($o) { $o->accident('sdc', 'zero'); $o->operate('disk1'); $o->var['sbEvents'] = '54'; $o->again(); $o->b->write('sdh', HIPPO_MIB, str_repeat("\0", 2 * HIPPO_MIB)); $o->accident('sdh', 'zero'); $o->job('look'); }, 'cannot-help forum start-but-never-format | read-first'],
+        'operated, and the server needs a start' => ['mbr', function ($o) { $o->accident('sdc', 'foreign'); $o->told = 1; $o->operate('disk1'); }, 'none-needed parity restart | restart'],
+        'broken off before anything was written' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->before['write'] = function ($o): void { $o->before = []; throw new RuntimeException('killed'); }; $o->operate('disk1'); }, 'look look-again operate | not-yet'],
+        'half written' => ['gpt', function ($o) { $o->accident('sdh', 'zero'); $o->instead['write'] = ['dd if=$GOOD-end of=$DISK', 'false if=$GOOD-end of=$DISK']; $o->operate('tank'); }, 'again-or-undo can-help operate this-first | not-yet'],
+        'half written, looked at since, and only a second copy is missing' => ['gpt', function ($o) { $o->accident('sdh', 'zero'); $o->instead['write'] = ['dd if=$GOOD-end of=$DISK', 'false if=$GOOD-end of=$DISK']; $o->operate('tank'); $x = json_decode((string) file_get_contents(hippoOpLog()), true); $x['ops'][0]['at'] -= 60; file_put_contents(hippoOpLog(), json_encode($x)); $o->job('look'); }, 'can-help no-hurry none-needed operate start'],
+        'the way back broken off' => ['mbr', function ($o) use ($undo) { $o->accident('sdc', 'zero'); $o->operate('disk1'); $o->before['undo'] = function ($o): void { $o->before = []; throw new RuntimeException('killed'); }; $undo($o); }, 'look look-again | not-yet'],
+        'taken back' => ['mbr', function ($o) use ($undo) { $o->accident('sdc', 'zero'); $o->operate('disk1'); $undo($o); }, 'can-help operate this-first | not-yet'],
+        'only a GPT\'s second copy is missing' => ['gpt', function ($o) { $o->accident('sdc', 'end'); $o->job('look'); }, 'can-help no-hurry none-needed operate start'],
+        'its table was gone, and now he can\'t look at it' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); hippoAdviceRuns($o); $o->stop(); $o->b->say['sdc']['start'] = [1, '']; $o->job('look'); }, 'cannot-help this-first | not-yet'],
+        'an ill disk is unplugged' => ['mbr', function ($o) use ($exam) { $o->accident('sdc', 'zero'); $exam($o); hippoAdviceRuns($o); $o->stop(); $o->ini['disk1'] = ['id' => '', 'device' => '', 'status' => 'DISK_NP'] + $o->ini['disk1']; $o->again(); $o->job('look'); }, 'cannot-help no-start | not-yet'],
+        'an array\'s disk was well, and now he can\'t look at it' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->b->say['sdc']['start'] = [1, '']; $o->job('look'); }, 'cannot-help you-decide | read-first'],
+        'a pool\'s only disk was well, and now he can\'t look at it' => ['mbr', function ($o) { $o->accident('sdh', 'zero'); $o->b->say['sdh']['start'] = [1, '']; $o->job('look'); }, 'cannot-help start-but-never-format | read-first'],
+        'the way back broken off, and the look after it came a second later' => ['mbr', function ($o) use ($undo) {
+            $o->accident('sdc', 'zero'); $o->operate('disk1'); $o->before['undo'] = function ($o): void { $o->before = []; throw new RuntimeException('killed'); }; $undo($o);
+            hippoOpNote(['since' => hippoOps()[0]['since'] - 1] + hippoOps()[0]);
+        }, 'look look-again | not-yet'],
+        'the way back broken off, and the last whole look was before it' => ['mbr', function ($o) use ($undo) {
+            $o->accident('sdc', 'zero'); $o->operate('disk1'); $o->job('look'); hippoOpNote(['at' => hippoOps()[0]['at'] - 60] + hippoOps()[0]); $o->before['undo'] = function ($o): void { $o->before = []; throw new RuntimeException('killed'); }; $undo($o);
+        }, 'look look-again | not-yet'],
+        'the way back broken off, and the user has looked since' => ['mbr', function ($o) use ($undo) {
+            $o->accident('sdc', 'zero'); $o->operate('disk1'); $o->before['undo'] = function ($o): void { $o->before = []; throw new RuntimeException('killed'); }; $undo($o);
+            hippoOpNote(['since' => hippoOps()[0]['since'] - 1] + hippoOps()[0]); $o->job('look');
+        }, 'none-needed parity start'],
     ];
     $states = $want = [];
     $boot = $GLOBALS['hippoBoot'] ?? null;
@@ -289,6 +431,11 @@ function testHippoAdvice(): void
     @mkdir($tmp, 0700, true);
     $page = hippoAdvicePage($tmp, $states);
     exec('rm -rf ' . escapeshellarg($tmp));
+    require_once OFFICE_DIR . '/src/hippocrash-stopped.php';
+    foreach ($states as $what => $state) {
+        $n = isset($state['stopped'], $page[$what]) ? officeHippoStoppedNotice($state['op']) : null;         // the sixth place: the notice above every page while the array is stopped
+        $page[$what] = ($page[$what] ?? []) + (isset($state['stopped']) ? ['notice' => $n === null ? [] : ["still_$n"]] : []);
+    }
     getenv('HIPPO_SHOW') !== false && file_put_contents('/tmp/uso-op-suite-page.json', json_encode($page));
     if (isset($page['it said'])) {
         same('hippo advice: the page could be drawn', null, $page['it said'][0]);
@@ -298,10 +445,20 @@ function testHippoAdvice(): void
     $advice = function (array $keys): array { $x = array_values(array_unique(array_intersect_key(HIPPO_SAYS, array_flip($keys)))); sort($x); return $x; };
     $missing = array_filter(array_keys(HIPPO_SAYS), fn (string $k): bool => !isset(json_decode((string) file_get_contents(OFFICE_DIR . '/public/desks/hippocrash/lang/en.json'), true)[$k]));
     same('hippo advice: every sentence it goes by is one of the page\'s', [], array_values($missing));
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $texts = (array) json_decode((string) file_get_contents(OFFICE_DIR . "/public/desks/hippocrash/lang/$l.json"), true);
+        same("hippo advice: what allows or forbids the start, word for word ($l)", array_map(fn (array $t): string|array => $t[$l], HIPPO_START), array_combine(array_keys(HIPPO_START), array_map(fn (string $k): string|array|null => $texts[$k] ?? null, array_keys(HIPPO_START))));
+        same("hippo advice: … and every sentence about it is held there ($l)", [], array_values(array_diff(array_filter(array_keys($texts), fn (string $k): bool => preg_match('/^(?:op\.next\.(?!files|examine|parity)|still_(?!works|looks|open))/', $k) === 1), array_keys(HIPPO_START))));
+    }
+    $texts = (array) json_decode((string) file_get_contents(OFFICE_DIR . '/public/desks/hippocrash/lang/de.json'), true);
     foreach ($page as $what => $places) {
         $has = array_map(fn (array $k): string => implode(' ', $advice($k)), $places);
-        $is = is_array($want[$what]) ? array_intersect_key($has, ['consult' => 1, 'record' => 1, 'table' => 1]) : $has;
-        same("hippo advice: $what", is_array($want[$what]) ? array_replace(['consult' => '', 'record' => '', 'table' => ''], $want[$what]) : ['table' => $want[$what]], $is);
+        $is = is_array($want[$what]) ? array_intersect_key($has, ['consult' => 1, 'record' => 1, 'table' => 1, 'sheet' => 1]) : $has;
+        same("hippo advice: $what", is_array($want[$what]) ? array_replace(['consult' => '', 'record' => '', 'table' => '', 'sheet' => ''], $want[$what]) : array_combine(['table', 'notice'], explode(' | ', $want[$what] . (str_contains($want[$what], '|') ? '' : ' | '))), $is);
+        $new = array_filter(array_unique(array_merge(...array_values($places))), fn (string $k): bool => preg_match('/^(?:board|op|sheet|bubble|still|file\.todo)[._]/', $k) === 1 && !isset(HIPPO_SAYS[$k]) && array_filter(HIPPO_QUIET, fn (string $q): bool => $q === $k || str_ends_with($q, '.') && str_starts_with($k, $q)) === []);
+        same("hippo advice: $what: every sentence there has its place above: it advises something, or nothing", [], array_values($new));
+        $sends = fn (array $k): array => array_values(array_filter($k, fn (string $x): bool => preg_match('/^(?:board|op|file)\./', $x) === 1 && $x !== 'board.forum' && str_contains((string) json_encode($texts[$x] ?? ''), 'Unraid-Forum')));
+        same("hippo advice: $what: where a sentence sends to the forum there is the button", [], array_values(array_filter(array_keys($places), fn (string $at): bool => in_array($at, ['consult', 'record', 'table'], true) && $sends($places[$at]) !== [] && !in_array('board.forum', $places[$at], true))));
         $all = array_unique(explode(' ', implode(' ', $has)));
         same("hippo advice: $what: nothing contradicts anything else", [], array_values(array_filter(HIPPO_NEVER, fn (array $p): bool => !array_diff($p, $all))));
     }

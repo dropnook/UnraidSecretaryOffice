@@ -28,6 +28,25 @@ function officeHippoStopped(?array $agent = null, ?string $run = null, ?int $now
     return is_array($s) && is_int($s['time'] ?? null) && is_array($s['disks'] ?? null) && abs(($now ?? time()) - $s['time']) <= HIPPO_STOPPED_FRESH ? $s : null;
 }
 
+/**
+ * What the «array stopped» notice says of him, by the one answer his page gives to «may the array be started» (agent: hippoMayStart()). works, looks: he is at it, nobody starts the array now · waits: a disk comes first · restart: the server,
+ * once · unsure: of one disk he can't say, or a pool isn't to be formatted: to be read before the start · null: nothing speaks against it, or nobody has looked yet. An answer that isn't known here is no yes
+ */
+function officeHippoStoppedNotice(array $s): ?string
+{
+    if (($s['job'] ?? null) !== null) {
+        return ($s['job']['do'] ?? '') === 'look' ? 'looks' : 'works';
+    }
+    $b = (array) ($s['begin'] ?? []);
+    return match ($b['do'] ?? 'look') {
+        'look' => isset($b['name']) ? 'waits' : null,
+        'missing', 'first', 'ask', 'new' => 'waits',
+        'restart' => 'restart',
+        'start' => ($b['pools'] ?? []) === [] ? null : 'unsure',
+        default => 'unsure',
+    };
+}
+
 /** What apiState() answers for him then: his page knows by `stopped` that the operating table is all there is */
 function officeHippoStoppedState(array $agent, ?string $run = null): ?array
 {
