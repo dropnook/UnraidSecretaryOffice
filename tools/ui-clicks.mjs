@@ -5380,6 +5380,7 @@ async function opDoctor(browser) {
       await card.locator('button').click();
       await page.waitForTimeout(250);
       is((await dialog.innerText()).includes(d.id) && (await dialog.innerText()).includes(D2) && (await dialog.innerText()).replace(/\s+/g, ' ').includes('Main'), 'the dialog does not name the disk with its serial, or not where to compare it');
+      is((await dialog.innerText()).replace(/\s+/g, ' ').includes(w['op.ask_since'].split('{')[0].trim()) && !(await dialog.innerText()).includes('{date}'), 'the dialog does not say: only if nobody divided or formatted the disk anew since');
       await page.locator('#sso-dialog-foot button').first().click();
       await page.waitForTimeout(250);
       // a double click's second half, beside the dialog its first half opened, doesn't close it; a click beside it a moment later does
@@ -5423,8 +5424,9 @@ async function opDoctor(browser) {
       await page.waitForTimeout(500);
       is(asked().length === 3 && asked()[2].action === 'hippocrash.op_undo' && asked()[2].data.op === now.op.ops[0].op, 'undo: not sent, or not for this operation');
       for (const [name, keys] of [['op-no', ['op.failed', 'op.no.held', 'op.auto', 'op.next.first']], ['op-half', ['op.bad', 'op.half', 'op.undo', '-op.failed', '-op.next.start', 'op.next.first']], ['op-broken', ['op.broken', 'op.next.look', 'op.go', '-op.back']], ['op-none', ['op.none', 'op.next.restart', '-op.auto', 'op.left']],
-        ['op-undoing', ['op.step.undo_write', 'op.next.wait', 'bubble.table_works', '-op.next.start', '-op.none', '-op.back']], ['op-long', ['op.wait', 'op.wait_long', 'board.diag', 'bubble.table_wait', '-op.next.start', '-op.next.wait', '-bubble.table_cant', '-op.auto']],
-        ['op-cant', ['op.no.proof', 'op.no.long', 'op.by_forum', '-op.failed', 'op.next.ask', 'bubble.table_cant']], ['op-unsure', ['op.none_seen', 'op.rest', 'op.no.unread', 'bubble.table_cant', '-op.next.start']], ['op-own', ['op.next.ask_own', 'op.no.other', 'op.by_forum', 'bubble.table_cant', '-op.next.ask', '-op.next.start']], ['op-failed', ['op.no.failed', '-op.failed', 'op.back', 'op.next.restart', '-op.auto']], ['op-astray', ['op.astray', 'op.astray_do', 'op.no.half', '-op.failed']]]) {
+        ['op-undoing', ['op.step.undo_write', 'op.next.wait', 'bubble.table_works', '-op.next.start', '-op.none', '-op.back']], ['op-long', ['op.wait', 'op.wait_long', 'board.diag', 'bubble.table_wait', '-op.next.start', '-op.next.wait', '-bubble.table_cant', 'op.auto']],
+        ['op-cant', ['op.no.proof', 'op.no.long', 'op.by_forum', '-op.failed', 'op.next.ask', 'bubble.table_cant']], ['op-unsure', ['op.none_seen', 'op.rest', 'op.no.unread', 'bubble.table_cant', '-op.next.start']], ['op-own', ['op.next.ask_own', 'op.no.other', 'op.by_forum', 'bubble.table_cant', '-op.next.ask', '-op.next.start']], ['op-mark', ['op.state.mark', 'op.no.proof', 'op.by_forum', 'op.next.ask_own', '-op.next.start', '-op.none']], ['op-absent', ['board.main', '-op.next.start', '-op.next.wanted']], ['op-wanted', ['op.next.wanted', 'board.main', '-op.next.start']],
+          ['op-failed', ['op.no.failed', '-op.failed', 'op.back', 'op.next.restart', 'op.auto']], ['op-astray', ['op.astray', 'op.astray_do', 'op.no.half', '-op.failed']]]) {
         await open(state(name));
         for (const k of keys) is(k[0] === '-' ? !await has(k.slice(1), { name: D2 }) : await has(k, { name: D2, names: D2 }), `${name}: «${k}» is missing (-: there)`);
         await fits(name);
@@ -5460,6 +5462,16 @@ async function opDoctor(browser) {
         await page.waitForTimeout(100);
       }
       await open(state('op-none'));
+      if (lang === 'en') {        // nobody answers any more: no yes and no button is left, and both come back with the next answer
+        await ctx.setOffline(true);
+        await page.waitForFunction((t) => document.querySelector('#sso-desk').innerText.includes(t), plain('op.silent'), { timeout: 25000 }).catch(() => {});
+        is(await has('op.silent') && !await has('op.next.restart') && !await has('op.none') && !await button('op.again').count(), 'nobody answers any more: not said, or what stood there still does');
+        await fits('silent');
+        await shot('10-still');
+        await ctx.setOffline(false);
+        await button('op.again').waitFor({ timeout: 15000 }).catch(() => {});
+        is(!await has('op.silent') && await has('op.next.restart'), 'there is an answer again, and the page does not take it');
+      }
       // the array is started, the page still open: it loads anew and is the old one, and the way back is closed
       now = state('op-after');
       h.setAgent(null);

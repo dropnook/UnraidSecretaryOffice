@@ -439,7 +439,7 @@ function testHippoOpLastLook(): void
 function testHippoNoDriver(): void
 {
     $found = [];
-    foreach (['agent', 'src', 'plugin', 'public', 'backup', 'gather', 'smartmover'] as $dir) {
+    foreach (['agent', 'src', 'plugin', 'public', 'backup', 'gather', 'smartmover', 'helper', 'mediacache', 'monitoring'] as $dir) {
         foreach (is_dir(OFFICE_DIR . "/$dir") ? new RecursiveIteratorIterator(new RecursiveDirectoryIterator(OFFICE_DIR . "/$dir", FilesystemIterator::SKIP_DOTS)) : [] as $f) {
             if (!$f->isFile() || !in_array($f->getExtension(), ['php', 'sh', 'page', 'plg', ''], true)) {
                 continue;
@@ -823,6 +823,13 @@ function testHippoOpMoved(): void
                 unset($o->ini['disk1']['status']);
                 $o->ini['disk1']['status'] = 'DISK_OK';
                 $o->again();
+                // … and when the kernel was never told of that table: then the disk alone says where the file system went
+                $good = hippoOpRecord()["MODEL_SERIAL-$name"];
+                $kernel = ['dev' => $dev, 'size' => $size, 'sector' => 512, 'parts' => [1 => ['dev' => "{$dev}1", 'start' => $first * 512, 'size' => $good['table']['parts'][0][2]]]];
+                [$front, $end] = [(string) file_get_contents($o->b->at[$dev][0], false, null, 0, HIPPO_MIB), (string) file_get_contents($o->b->at[$dev][0], false, null, $size - HIPPO_MIB)];
+                $now = hippoTable($front, $end, $size, 512);
+                same("$at: … moved, by today's table alone", [true, 'same'], array_values(array_intersect_key((array) hippoProof($good, $kernel, $now), ['moved' => 1, 'leads' => 1])));
+                $label === 'gpt' && same("$at: … moved, by its second copy alone", true, hippoProof($good, $kernel, null, hippoGpt($end, $size - HIPPO_MIB, $size - 512, 512))['moved'] ?? null);
                 // then that table went too: the kernel still knows where it led
                 $o->accident($dev, 'zero', false);
                 $sum = $o->sum();
@@ -886,6 +893,24 @@ function testHippoOpMoved(): void
     try {
         $e = hippoOpRecord()['MODEL_SERIAL-disk1'];
         $len = hippoWhyImage('xfs')['size'];
+        // LUKS says nowhere how long it is: a longer partition at the same place tells that it grew, and one of the three may be the only one that knows (the kernel wasn't told · the table is gone)
+        [$at, $sb, , , $uuid] = hippoMade('luks2');
+        $n = (int) ($e['part'] ?? 1);
+        [, $from, $size] = array_column($e['table']['parts'], null, 0)[$n];
+        $luks = ['uuid' => $uuid, 'luks' => true] + $e;
+        $o->b->write('sdc', $from + $at, $sb);
+        $tab = fn (int $len): array => ['key' => "t$len", 'label' => 'mbr', 'parts' => [[$n, $from, $len]], 'tail' => null];
+        foreach (['the table alone' => [$size + HIPPO_MIB, 0, $size], 'the second copy alone' => [0, $size + HIPPO_MIB, $size], 'the kernel alone' => [0, 0, $size + HIPPO_MIB], 'none, for it did not' => [$size, 0, $size]] as $who => [$t, $spare, $kernel]) {
+            $p = hippoProof($luks, ['dev' => 'sdc', 'size' => (int) $e['size'], 'sector' => 512, 'parts' => [$n => ['dev' => "sdc$n", 'start' => $from, 'size' => $kernel]]], $t ? $tab($t) : null, $spare ? ['head' => 'x'] + $tab($spare) : null);
+            same("hippo op moved: an encrypted one grew, and it knows: $who", ['whole', $who === 'none, for it did not'], [$p['own'] ?? null, $p['fits'] ?? null]);
+        }
+        // an ext4 he can't judge: nobody claims anything of it, and the sheet is the way
+        [$at, $sb, , , $uuid] = hippoMade('ext4');
+        $o->b->write('sdc', $from, str_repeat("\0", 65536));
+        $o->b->write('sdc', $from + $at, $sb);
+        $ext = ['uuid' => $uuid, 'fs' => 'ext4', 'luks' => false] + $e;
+        $p = hippoProof($ext, ['dev' => 'sdc', 'size' => (int) $e['size'], 'sector' => 512, 'parts' => []], null);
+        same('hippo op moved: an ext4: neither whole nor gone, so not he, but the sheet', [null, 'sheet'], [$p['own'] ?? null, hippoWay('gone', hippoProofNo((array) $p), true, false)]);
         foreach (['xfs', 'btrfs', 'ext4', 'zfs', 'luks2'] as $fs) {
             [$at, $sb, , , $uuid] = hippoMade($fs);
             $blocks = array_column(hippoSheet(['uuid' => $uuid, 'fs' => $fs === 'luks2' ? 'xfs' : $fs, 'luks' => $fs === 'luks2'] + $e), 1, 0);

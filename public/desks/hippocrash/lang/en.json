@@ -297,6 +297,7 @@
   "op.go": "Write the table back",
   "op.ask": "Operate on {name}?",
   "op.ask_serial": "Is this the right disk? Compare the serial number with the one in Unraid under ⟦Main⟧.",
+  "op.ask_since": "Only if this disk was not partitioned or formatted anew since the examination of {date}.",
   "op.ask_writes": "I overwrite {what}.",
   "op.ask_files": "I don't touch your files.",
   "op.ask_saves": "Before that I save what stands there, and check the copy.",

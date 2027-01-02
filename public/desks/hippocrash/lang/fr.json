@@ -297,6 +297,7 @@
   "op.go": "Réécrire la table",
   "op.ask": "Opérer {name} ?",
   "op.ask_serial": "Est-ce le bon disque ? Compare le numéro de série avec celui dans Unraid sous ⟦Main⟧.",
+  "op.ask_since": "Seulement si ce disque n'a été ni repartitionné ni formaté depuis l'examen du {date}.",
   "op.ask_writes": "J'écrase {what}.",
   "op.ask_files": "Je ne touche pas à tes fichiers.",
   "op.ask_saves": "Avant, je sauvegarde ce qui s'y trouve et je vérifie la copie.",

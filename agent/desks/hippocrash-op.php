@@ -925,7 +925,7 @@ function hippoOpStart(array $args): void
 
 /**
  * What the page shows while the array is stopped: {time, array: Unraid's word, stopped: for sure, long: it starts or stops for unusually long, and no operation is open that says more, auto: Unraid starts the array by itself after a restart, disks: each with a place but parity: {name, place, mates, id, size, label, fs,
- * luks, text, sector: from the record, state: hippoOpStands() — or mark: the table is good, and something else is missing (hippoProofLess(), keys) —, hurt: something was wrong with it before he looked, todo: hippoWay(), cant: why he wouldn't, copy: only a GPT's second copy is missing, and he can complete it, sheet: has the sheet blocks for it, look: hippoOpLook()'s|null, start, end: bytes that would be written},
+ * luks, text, sector: from the record, t: when its table was last seen well, state: hippoOpStands() — or mark: the table is good, and something else is missing (hippoProofLess(), keys) —, hurt: something was wrong with it before he looked, todo: hippoWay(), cant: why he wouldn't, copy: only a GPT's second copy is missing, and he can complete it, sheet: has the sheet blocks for it, look: hippoOpLook()'s|null, start, end: bytes that would be written},
  * away: ill ones that have no place now or aren't there: {name, id}, begin: hippoMayStart(), at: the last look, job: step.json|null, said: how the last job ended, ops: hippoOpPublic(), saves: hippoOpLeft()}
  */
 function hippoOpState(array $paths): array
@@ -959,7 +959,7 @@ function hippoOpState(array $paths): array
         $todo = $no === 'array' ? null : ($less === null ? hippoWay($stands, $cant, $sheet, $head) : hippoWay('gone', $less, $head || $less === 'bare' && $of['marks'] !== [] && $of['beside'] !== 'unread', $head));
         $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'mates' => max((int) $d['mates'], (int) ($e['mates'] ?? 1)), 'state' => $stands, 'todo' => $todo, 'cant' => $cant, 'hurt' => !empty($e['hurt']) && hippoOpLast($id, $e['hurt']) === null || $keys,
                     'copy' => $cant === null && ($seen['state'] ?? null) === 'end', 'sheet' => $sheet, 'id' => $id, 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'label' => $e['table']['label'] ?? null, 'fs' => (string) ($e['fs'] ?? ''), 'luks' => !empty($e['luks']), 'text' => (string) ($e['table']['text'] ?? ''),
-                    'sector' => $e['sector'] ?? null, 'look' => $seen, 'start' => $raw === null ? null : strlen($raw[0]), 'end' => $raw === null ? null : strlen($raw[1])];
+                    'sector' => $e['sector'] ?? null, 't' => $e['table']['last'] ?? null, 'look' => $seen, 'start' => $raw === null ? null : strlen($raw[0]), 'end' => $raw === null ? null : strlen($raw[1])];
     }
     $fresh = $runs || $step && time() - (int) ($step['at'] ?? 0) < 10;           // just begun: it has no lock yet
     $stopped = hippoOpStopped($var, $paths);

@@ -332,7 +332,7 @@ function hippoStartSays(array $r, bool $place = false): string
         'none' => $alone || $place ? 'well' : 'none',
         'unseen' => 'look',
         'lag' => 'restart',
-        'gone', 'changed', 'mark' => ['wait' => 'well', 'operate' => 'operate', 'again' => 'operate', 'sheet' => 'sheet'][$r['todo'] ?? ''] ?? ($cant === 'new' ? 'new' : ($alone ? 'pool' : 'ask')),
+        'gone', 'changed', 'mark' => ['wait' => $place ? 'well' : null, 'operate' => 'operate', 'again' => 'operate', 'sheet' => 'sheet'][$r['todo'] ?? ''] ?? ($cant === 'new' ? 'new' : ($alone ? 'pool' : 'ask')),
         'unknown' => match (true) {
             str_starts_with($cant, 'held') => 'held',               // he is told to let go of it with the array stopped
             $cant === 'new' => 'new',

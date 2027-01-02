@@ -2242,7 +2242,7 @@ function opAsk(d) {
   const name = placeName(d);
   const box = el('div', 'hc-ask');
   box.append(el('p', '', T('op.ask_serial')), el('p', 'hc-serial', opWho(d)),
-    list([d.luks ? T('op.luks') : '', T('op.ask_writes', { what: opBytes(d) }), T('op.ask_files'), T('op.ask_saves'), T('op.ask_wait')].filter(Boolean)));
+    list([d.t ? T('op.ask_since', { date: fmt.date(d.t) }) : '', d.luks ? T('op.luks') : '', T('op.ask_writes', { what: opBytes(d) }), T('op.ask_files'), T('op.ask_saves'), T('op.ask_wait')].filter(Boolean)));
   ask({ title: T('op.ask', { name }), body: box,
     buttons: [{ text: Office.t('common.cancel') }, { text: T('op.go'), kind: 'danger', act: () => { opSend('op_write', { disk: d.name, id: d.id, seen: d.look.seen }); return true; } }] });
 }
@@ -2263,12 +2263,12 @@ function nextText(s) {
   const some = (key, names) => (Array.isArray(names) && names.length ? [T(`op.next.${key}`, { names: Office.namesSome(names.map(at)), n: names.length })] : []);
   const key = s.do === 'ask' && s.own ? 'ask_own' : s.do === 'swapped' && s.pool ? 'swapped_pool' : Office.has(`${ID}.op.next.${s.do}`) ? s.do : 'unknown';
   const name = s.name ? at(s.name) : '';
-  return [...Object.entries(s.what || {}).flatMap(([how, names]) => some(how, names)), !table && key === 'later' ? T('board.lag_later', { first: name }) : T(`op.next.${key}`, { name, ok: T('file.mine') }),
+  return [...Object.entries(s.what || {}).flatMap(([how, names]) => some(how, names)), !table && key === 'later' ? T('board.lag_later', { first: name }) : T(`op.next.${key}`, { name, ...(key === 'ask_own' ? { ok: T('file.mine') } : {}) }),
     ...some('pools', s.pools), ...some('start_none', s.none), ...(key === 'restart' ? opAuto() : [])].join(' ');
 }
 /** … and where that is done: the forum, Unraid's own page */
 function nextAct(s) {
-  const to = [...(['ask', 'new', 'unknown'].includes(s.do) || (s.none || []).length ? [forumButton()] : []), ...(['absent', 'swapped', 'wanted', 'main'].includes(s.do) ? [linkButton(T('board.main'), '/Main')] : []), ...(s.do === 'examine' ? [examButton('small')] : [])];
+  const to = [...(['ask', 'new', 'unknown'].includes(s.do) || !Office.has(`${ID}.op.next.${s.do}`) || (s.none || []).length ? [forumButton()] : []), ...(['absent', 'swapped', 'wanted', 'main'].includes(s.do) ? [linkButton(T('board.main'), '/Main')] : []), ...(s.do === 'examine' ? [examButton('small')] : [])];
   const row = to.length ? el('div', 'hc-act') : null;
   if (row) row.append(...to);
   return row;

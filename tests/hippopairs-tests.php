@@ -247,7 +247,7 @@ function testHippoPairs(): void
         return;
     }
     $all = array_keys(HIPPO_PAIRS);
-    $states = $pairs = [];
+    $states = $pairs = $undone = [];
     $crypt = ['head', 'slots'];
     foreach ([[], ['disk1'], ['tank'], ['disk1', 'tank']] as $luks) {
         $s = new HippoPairs($luks);
@@ -297,6 +297,21 @@ function testHippoPairs(): void
                     }
                 }
             }
+            // taken back, and the server wasn't told: it has to be restarted for that as well, and another disk may forbid it
+            foreach ($luks === [] ? ['well' => true, 'zero' => false] : [] as $two => $may) {
+                foreach (['yes', 'no'] as $auto) {
+                    $o = $s->back('stopped');
+                    hippoPairMake($o, 'disk1', 'operated', false);
+                    $o->told = 1;
+                    $o->job('undo', hippoOps()[0]['op']);
+                    hippoPairMake($o, 'tank', $two, false);
+                    $o->var['startArray'] = $auto;
+                    $o->again();
+                    $o->job('look');
+                    $states["taken back, tank $two, automatic start: $auto"] = ['v' => 1, 'time' => time(), 'stopped' => true, 'op' => hippoOpState($GLOBALS['hippoPaths'])];
+                    $undone["taken back, tank $two, automatic start: $auto"] = [$may, !$may, $may && $auto === 'yes'];
+                }
+            }
         } finally {
             $s->close();
         }
@@ -312,11 +327,29 @@ function testHippoPairs(): void
     require_once OFFICE_DIR . '/src/hippocrash-stopped.php';
     $texts = (array) json_decode((string) file_get_contents(OFFICE_DIR . '/public/desks/hippocrash/lang/de.json'), true);
     same('hippo pairs: every pair was drawn', array_keys($states), array_keys($page));
-    foreach ($states as $at => $state) {
+    $says = fn (string $what, array $texts): bool => (bool) preg_grep(HIPPO_PAIRS_SAYS[$what], $texts);
+    foreach ($undone as $at => $want) {
+        same("hippo pairs: $at: restart · not yet · switch the automatic start off first", $want, [$says('restart', $page[$at]['table']), $says('stay', $page[$at]['table']), $says('auto', $page[$at]['table'])]);
+        check("hippo pairs: $at: and no yes", !$says('yes', $page[$at]['table']) && !$says('if', $page[$at]['table']));
+    }
+    foreach (array_diff_key($states, $undone) as $at => $state) {
         $runs = !isset($state['stopped']);
         $n = $runs ? null : officeHippoStoppedNotice($state['op']);
         $places = $page[$at] + ($n === null ? [] : ['notice' => ["still_$n" => $texts["still_$n"]]]);
         $runs || same("hippo pairs: $at, and nobody answers any more", [], hippoPairSilent($places));
         same("hippo pairs: $at", [], isset($pairs[$at]) ? hippoPairWrong($pairs[$at], $places, $runs) : hippoPairOpen($places));
     }
+}
+
+/** The good table stands there: is what it leads to there as well. Of a pool of several disks each says how long the whole pool is — measured on healthy ones of two (btrfs raid1, raid0, single: each «longer» than its own partition) */
+function testHippoProofLess(): void
+{
+    $e = ['uuid' => '12345678-1234-1234-1234-123456789abc'];
+    $p = ['own' => 'whole', 'fits' => true, 'moved' => false, 'torn' => false, 'newer' => false, 'leads' => null];
+    foreach (['all is there' => [null, null, []], 'a kind he can\'t read' => [null, null, ['own' => null, 'fits' => false]], 'longer than its partition' => ['long', null, ['fits' => false]], 'its mark is gone' => ['bare', 'bare', ['own' => 'bare']], 'nothing of it is there' => ['proof', 'proof', ['own' => 'no']],
+              'its second sign is missing' => ['torn', 'torn', ['torn' => true]], 'it lies somewhere else' => ['long', 'long', ['moved' => true]], 'it didn\'t answer' => ['unread', 'unread', ['unread' => true]],
+              'another table to the same files' => [null, null, ['leads' => 'same', 'fits' => false]], '… which lie elsewhere' => [null, null, ['leads' => 'same', 'moved' => true, 'own' => 'no']], '… and its mark is gone' => ['bare', 'bare', ['leads' => 'same', 'own' => 'bare']]] as $what => [$alone, $several, $x]) {
+        same("hippo less: $what: its pool's only disk, one of several", [$alone, $several], [hippoProofLess($e, $x + $p, true), hippoProofLess($e, $x + $p, false)]);
+    }
+    same('hippo less: the record has no number of it: nobody can say what belongs there', null, hippoProofLess(['uuid' => ''], ['own' => 'no'] + $p, true));
 }

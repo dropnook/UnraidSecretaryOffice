@@ -297,6 +297,7 @@
   "op.go": "Tabelle zurückschreiben",
   "op.ask": "{name} operieren?",
   "op.ask_serial": "Ist das die richtige Disk? Vergleiche die Seriennummer mit der in Unraid unter ⟦Main⟧.",
+  "op.ask_since": "Nur, wenn diese Disk seit der Untersuchung vom {date} nicht neu eingeteilt oder formatiert wurde.",
   "op.ask_writes": "Ich überschreibe {what}.",
   "op.ask_files": "Deine Dateien fasse ich nicht an.",
   "op.ask_saves": "Vorher sichere ich, was dort steht, und prüfe die Sicherung.",

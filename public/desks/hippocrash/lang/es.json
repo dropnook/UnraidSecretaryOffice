@@ -297,6 +297,7 @@
   "op.go": "Volver a escribir la tabla",
   "op.ask": "¿Operar {name}?",
   "op.ask_serial": "¿Es este el disco correcto? Compara el número de serie con el de Unraid en ⟦Main⟧.",
+  "op.ask_since": "Solo si este disco no se ha vuelto a particionar ni a formatear desde el examen del {date}.",
   "op.ask_writes": "Sobrescribo {what}.",
   "op.ask_files": "No toco tus archivos.",
   "op.ask_saves": "Antes guardo lo que hay ahí y compruebo la copia.",
