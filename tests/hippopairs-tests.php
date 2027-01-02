@@ -419,6 +419,7 @@ function testHippoMorePlaces(): void
         '… and Unraid says it in another word' => [['disk1' => $gone], ['var' => ['mdState' => 'ERROR:TOO_MANY_MISSING_DISKS']], ['', $read], null],
         'disk1 was replaced' => [['disk1' => ['id' => 'MODEL_OTHER', 'status' => 'DISK_WRONG']], ['var' => ['mdState' => 'RECON_DISK']], ['', '/Hast du sie absichtlich ersetzt, stimmt das so/'], null],
         '… and no parity disk works, with the other' => [['disk1' => ['id' => 'MODEL_OTHER', 'status' => 'DISK_WRONG'], 'parity' => ['status' => 'DISK_DSBL']], ['var' => ['mdState' => 'RECON_DISK']], ['', $read], null],
+        '… and it is too small for that' => [['disk1' => ['id' => 'MODEL_OTHER', 'status' => 'DISK_WRONG']], ['var' => ['mdState' => 'ERROR:NEW_DISK_TOO_SMALL']], ['', $read], null],
         'disk1 is shut off, and no parity disk works' => [['disk1' => ['status' => 'DISK_DSBL'], 'parity' => ['status' => 'DISK_DSBL']], [], ['', $main], null],
         'the pool\'s second disk is missing' => [['tank2' => $two], [], ['', $read], false],
         'the pool\'s second disk is new' => [['tank2' => ['id' => 'MODEL_NEW', 'idSb' => '', 'device' => 'sdx', 'status' => 'DISK_NEW'] + $two], [], ['', $main], null],
@@ -429,6 +430,7 @@ function testHippoMorePlaces(): void
         'pools alone, and Unraid\'s word for the array is STARTED' => [[], $none, ['yes', HIPPO_PAIRS_SAYS['yes']], null],
         'pools alone, and it starts' => [[], ['var' => ['fsState' => 'Starting'] + $none['var']] + $none, ['', '/Das Array startet oder stoppt gerade/'], null],
         'an array, and that word' => [[], ['var' => ['mdState' => 'STARTED']], ['', '/Das Array startet oder stoppt gerade/'], null],
+        'places for an array, none of them taken, and that word' => [[], ['var' => ['SYS_ARRAY_SLOTS' => '4'] + $none['var']] + $none, ['', '/Das Array startet oder stoppt gerade/'], null],
         'no place for an array, and yet a disk in one' => [[], ['var' => $none['var']], ['', '/Das Array startet oder stoppt gerade/'], null],
     ];
     $s = new HippoPairs([]);
