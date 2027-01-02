@@ -803,7 +803,7 @@
   "board.head_only": "Télécharge tout de suite l'en-tête de la fiche des disques.",
   "board.diag_too": "Enregistre le diagnostic d'Unraid (sous ⟦Tools⟧) : après un redémarrage, il ne montre plus la situation actuelle.",
   "board.copy": "Copie tout ce qui est important sur {pool} vers un autre disque, de préférence hors de ce serveur.",
-  "board.copy_first": "Copie d'abord tout ce qui est important de {first} : une fois l'array arrêté, ce n'y sera peut-être plus lisible.",
+  "board.copy_first": "Copie d'abord tout ce qui est important de {first} : une fois l'array arrêté, ce ne sera peut-être plus lisible.",
   "board.back": "Seulement après, réécris, exactement selon la feuille.",
   "board.back_op": "Arrête l'array et va tout de suite à la table d'opération : là, je réécris la table.",
   "board.lag": "Redémarre le serveur une fois.",

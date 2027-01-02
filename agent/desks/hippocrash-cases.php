@@ -38,8 +38,8 @@ const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 
                        'why_others' => 's', 'why_empty' => 's', 'copy_first' => 's'];
 /** The boards' sentences that say: leave the array running, or copy first — what can be read there now may be out of reach once it is stopped … */
 const HIPPO_HOLDS   = ['@stay', '@copy', '@table_changed', '@table_less', '@mark_changed', '@mark_held', '@why_hold', '@why_copy', 'bare', 'last', 'array', 'exposed'];
-/** … and those whose way goes through stopping it, or switching the server off. So the first ones come before these, on every page (hippoTurn()) */
-const HIPPO_STOPS   = ['@back_op', '@why_type', '@why_type_luks', '@why_restart', '@why_cable', 'check', 'retyped', 'locked', 'split', 'shrunk', 'shrunk_zfs', 'overrun', 'hands', 'hands_all', 'hands_unknown'];
+/** … and those whose way goes through stopping it, restarting the server or switching it off. So the first ones come before these, on every page (hippoTurn()) */
+const HIPPO_STOPS   = ['@back_op', '@why_type', '@why_type_luks', '@why_restart', '@why_free', '@why_direct', '@why_cable', '@why_cables', '@lag', 'gone', 'check', 'retyped', 'locked', 'split', 'shrunk', 'shrunk_zfs', 'overrun', 'hands', 'hands_all', 'hands_unknown'];
 /** What a device that failed in this way asks for: a suspicion, not a hand */
 const HIPPO_LOOK    = ['returned', 'errors', 'checksums', 'log', 'aside'];
 
@@ -167,7 +167,7 @@ function hippoPatients(array $f): array
         }
     }
     // those that stand out first: a dead disk Unraid shows green, then those whose boards say so themselves (hippoTurn()); the rest as Unraid lists them (usort is stable)
-    $held = array_filter($out, fn (array $p): bool => array_filter($p['cases'], fn (array $c): bool => hippoBoardSays($c, HIPPO_HOLDS)) !== []);
+    $held = array_filter($out, fn (array $p): bool => $p['kind'] !== 'parity' && array_filter($p['cases'], fn (array $c): bool => hippoBoardSays($c, HIPPO_HOLDS)) !== []);
     $at = fn (array $p): int => match (true) {
         $p['verdict'] !== 'bad' => 6 + (int) array_search($p['verdict'], ['look', 'wait', $p['verdict']], true),
         in_array('exposed', array_column($p['cases'], 'sit'), true) => 0,

@@ -606,18 +606,66 @@ function testHippoUrgent(): void
     // a board kept from an earlier look has the sentence of that day: it goes with its reason
     $kept = ['name' => 'tank', 'cases' => [['sit' => 'locked', 'p' => ['name' => 'tank', 'first' => ['disk1']], 'board' => ['parts' => [['diag', 's'], ['@copy_first', 's'], ['locked', 'nsn']]]]]];
     same('hippo urgent: nobody is to be copied first any more: the sentence goes', [['name' => 'tank'], ['diag', 'locked']], [($c = hippoCopyFirst($kept, [])['cases'][0])['p'], array_column($c['board']['parts'], 0)]);
-    // every sentence that speaks of copying, or of stopping the array or the server, is in one of the two lists — but those that only ask for a backup: what they are about can be read again after a stop
-    $office = json_decode((string) file_get_contents(OFFICE_WEB . '/lang/de.json'), true);
-    $his = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/lang/de.json'), true);
-    $texts = [];
-    foreach (DISKSTATE_PARTS as $k => $x) {
-        $texts[$k] = $office["disk.stop.$k"] ?? '';
+    // every sentence of a board, in two languages: whoever is sent to stop the array, to restart the server or to switch it off stands in HIPPO_STOPS, whoever is to copy first in HIPPO_HOLDS — or here, and why not
+    $not = ['@stay' => 'warns', '@stay_op' => 'warns', '@mark_held' => 'warns', '@why_hold' => 'warns', '@later' => 'warns', '@later_parity' => 'warns', '@lag_later' => 'warns', '@copy_first' => 'it is that warning', 'exposed' => 'warns, and copies first',
+            'diag' => 'what a restart takes away', '@diag_too' => 'what a restart takes away', 'start' => 'only the setting for the start by itself'];
+    $backup = ['idle', 'errors', 'checksums', '@wear', '@reads', '@later', '@selftest'];            // only without a backup, and it can be read again after a stop
+    $closed = ['@why_log_copy', '@copy_first'];                                                      // it isn't mounted: a stop takes nothing from it · the sentence itself
+    $stops = $copies = [];
+    foreach (['de' => ['/\b[Ss]topp|gestoppt|[Nn]eu (?:zu )?start|[Nn]eustart|[Aa]usschalt|[Aa]us(?:ge|zu)schalt/', '/kopieren/'], 'en' => ['/\bstop|\brestart|\breboot|\bswitch\w* .{0,25}\boff\b|\bshut\w* down|\bpower\w* off/i', '/\bcopy (?!of)/i']] as $lang => [$stop, $copy]) {
+        $office = json_decode((string) file_get_contents(OFFICE_WEB . "/lang/$lang.json"), true);
+        $his = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/hippocrash/lang/$lang.json"), true);
+        foreach ([...array_map('strval', array_keys(DISKSTATE_PARTS)), ...array_map(fn (string $k): string => "@$k", array_keys(HIPPO_PARTS))] as $k) {
+            $text = (string) json_encode($k[0] === '@' ? $his['board.' . substr($k, 1)] ?? '' : $office["disk.stop.$k"] ?? '', JSON_UNESCAPED_UNICODE);
+            preg_match($stop, $text) === 1 && $stops[$k] = true;
+            preg_match($copy, $text) === 1 && $copies[$k] = true;
+        }
     }
-    foreach (HIPPO_PARTS as $k => $x) {
-        $texts["@$k"] = $his["board.$k"] ?? '';
+    same('hippo urgent: a sentence that stops the array, restarts the server or switches it off, and isn\'t in HIPPO_STOPS', [], array_values(array_diff(array_keys($stops), HIPPO_STOPS, array_keys($not))));
+    same('hippo urgent: … that copies first, and isn\'t in HIPPO_HOLDS', [], array_values(array_diff(array_keys($copies), HIPPO_HOLDS, $backup, $closed)));
+    same('hippo urgent: … and no list holds one that says nothing of the kind', [[], []], [array_values(array_diff([...HIPPO_STOPS, ...array_keys($not)], array_keys($stops))), array_values(array_diff([...$backup, ...$closed], array_keys($copies)))]);
+
+    // «Investigate» found why tank can't be mounted, and its way is a restart, or the server switched off
+    foreach (['@why_free' => ['kind' => 'imported', 'other' => 'tank9'], '@why_direct' => ['kind' => 'unknown', 'code' => 'adapter'], '@why_cables' => ['kind' => 'reads']] as $key => $why) {
+        foreach (['disk1', 'tank'] as $top) {
+            $o = new HippoOpBench('hippo-urgent', 'gpt');
+            try {
+                $o->ini['tank'] = ['fsStatus' => 'Unmountable: Unsupported or no file system'] + $o->ini['tank'];
+                $o->ini = [$top => $o->ini[$top]] + $o->ini;
+                $o->up();
+                $mark($o);
+                $o->b->exam();
+                hippoAdviceRuns($o);
+                $f = $o->b->lab->facts;
+                $f['why']['tank'] = $why + ['id' => hippoWhyIds('tank', $f['disks'], $f['why_start']), 'fs' => 'zfs', 'disks' => ['tank']];
+                $f['look']['unmount'] += $key === '@why_cables' ? ['disk:disk7' => ['n' => 'disk7']] : [];
+                $bad = array_column(array_filter(hippoPatients($f), fn (array $p): bool => $p['verdict'] === 'bad'), null, 'name');
+                $keys = array_column($bad['tank']['cases'][0]['board']['parts'] ?? [], 0);
+                same("hippo urgent: tank's way is $key, disk1 has lost its mark, Unraid lists $top first", [['disk1', 'tank'], ['@copy_first', $key], ['disk1']],
+                    [array_keys($bad), array_values(array_intersect($keys, ['@copy_first', $key])), $bad['tank']['cases'][0]['p']['first'] ?? null], implode(' ', $keys));
+            } finally {
+                $o->close();
+            }
+        }
     }
-    $told = array_keys(array_filter($texts, fn ($t): bool => is_string($t) && preg_match('/Array (?:nicht )?stoppen|Server (?:jetzt nicht |noch nicht )?ausschalten|kopieren/', $t) === 1));
-    same('hippo urgent: a sentence about copying or stopping that stands in neither list', [], array_values(array_diff($told, HIPPO_HOLDS, HIPPO_STOPS, ['idle', 'errors', 'checksums', '@wear', '@reads', '@later', '@later_parity', '@selftest', '@why_log_copy', '@copy_first'])));
+    // no files lie on a parity disk: nobody is sent to copy them
+    $o = new HippoOpBench('hippo-urgent', 'gpt');
+    try {
+        $o->up();
+        $gone('sdh')($o);
+        $o->b->exam();
+        hippoAdviceRuns($o);
+        $f = $o->b->lab->facts;
+        $less = function (string $name) use ($f): array {
+            $f['file'][$name] = ['state' => 'alike', 'todo' => null] + $f['file'][$name];
+            $f['file'][$name]['e']['new'] = ['t' => time(), 'leads' => 'same', 'lost' => [2]] + ($f['file'][$name]['e']['table'] ?? []);
+            $p = array_column(hippoPatients($f), null, 'name');
+            return [in_array('table_less', array_column($p[$name]['cases'], 'sit'), true), $p['tank']['cases'][0]['p']['first'] ?? null];
+        };
+        same('hippo urgent: another table that lost a partition, on disk1: its files first; on the parity disk: nothing to copy there', [[true, ['disk1']], [true, null]], [$less('disk1'), $less('parity')]);
+    } finally {
+        $o->close();
+    }
 
     if (testsNode() === '') {
         check('hippo urgent: node is missing here - skipped', true);
