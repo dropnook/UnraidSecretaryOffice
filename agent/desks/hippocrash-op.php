@@ -195,21 +195,23 @@ function hippoOpCant(?array $e, string $name, ?array $d, array $paths): ?string
 /**
  * What Unraid would change as soon as the array starts, place by place, by its own files: [{name, place, how}], [] — nothing. Every place is asked, an empty one too: Unraid may be waiting for a disk there (idSb: the serial it expects).
  *   absent, swapped  that disk isn't there, or another one is · empties  it takes this disk for a new one, and a parity disk works · emulated  the disk is out of service, and parity stands in for it · rebuilds  it goes on building it anew
- *   main     whatever else it says of a place, and every word not known here: Unraid's own page has to be read · a parity disk out of service changes nothing
+ *   main     whatever else it says of a place, and every word not known here, or none: Unraid's own page has to be read; so too when the file itself says nothing · a parity disk out of service changes nothing
  * mdState says nothing of pools, so their places are asked here alone
  */
 function hippoOpPlaces(array $paths, array $record): array
 {
-    $out = [];
-    foreach (readCfg((string) $paths['disks_ini'], true) as $section => $d) {
-        $place = ['Parity' => 'parity', 'Data' => 'data', 'Cache' => 'pool'][$d['type'] ?? ''] ?? null;
+    $all = array_filter(readCfg((string) $paths['disks_ini'], true), fn (array $d): bool => !in_array($d['type'] ?? '', ['Flash', 'Boot'], true));
+    $out = $all === [] ? [['name' => '', 'place' => '', 'how' => 'main']] : [];
+    foreach ($all as $section => $d) {
+        $place = ['Parity' => 'parity', 'Data' => 'data', 'Cache' => 'pool'][$d['type'] ?? ''] ?? '';
         $name = (string) ($d['name'] ?? $section);
         [$id, $due, $is] = [(string) ($d['id'] ?? ''), (string) ($d['idSb'] ?? ''), (string) ($d['status'] ?? '')];
-        $how = $place === null ? null : match (true) {
+        $how = match (true) {
+            $place === '' => 'main',
             $id === '' => match (true) {
                 $is === 'DISK_NP_DSBL' && $place !== 'pool' => $place === 'data' ? 'emulated' : null,
                 $due !== '' || $is === 'DISK_NP_MISSING' => 'absent',
-                default => in_array($is, ['DISK_NP', ''], true) ? null : 'main',
+                default => $is === 'DISK_NP' ? null : 'main',
             },
             $due !== '' && $id !== $due => 'swapped',
             $is === 'DISK_OK' => null,

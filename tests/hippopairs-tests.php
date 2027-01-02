@@ -370,13 +370,20 @@ function testHippoPlaces(): void
         'another disk' => ['Data', 'B', 'A', 'DISK_WRONG', 'swapped'], 'another disk, whatever its status says' => ['Data', 'B', 'A', 'DISK_OK', 'swapped'],
         'built anew' => ['Data', 'A', 'A', 'DISK_INVALID', 'rebuilds'], 'built anew on a strange disk' => ['Data', 'N', '', 'DISK_DSBL_NEW', 'rebuilds'], 'built anew on one the record knows from elsewhere' => ['Data', 'B', '', 'DISK_DSBL_NEW', 'swapped'],
         'a new one' => ['Data', 'N', '', 'DISK_NEW', 'empties'], 'the right one, and Unraid does not take it' => ['Data', 'A', 'A', 'DISK_WRONG', 'main'], 'a word nobody knows' => ['Data', 'A', 'A', 'DISK_BRANDNEW', 'main'], 'no word at all' => ['Data', 'A', 'A', '', 'main'],
+        'empty, and no word at all' => ['Data', '', '', '', 'main'], 'a kind of place nobody knows' => ['Brandnew', 'A', 'A', 'DISK_OK', 'main'], 'a place that does not say its kind' => ['', 'A', 'A', 'DISK_OK', 'main'], 'a second boot drive' => ['Boot', 'A', 'A', 'DISK_OK', null],
         'empty, and a word nobody knows' => ['Data', '', '', 'DISK_BRANDNEW', 'main'],
         'a pool\'s, as it was' => ['Cache', 'A', 'A', 'DISK_OK', null], 'a pool\'s, missing' => ['Cache', '', 'A', 'DISK_NP_MISSING', 'absent'], 'a pool\'s, missing, by another word' => ['Cache', '', 'A', 'DISK_NP_DSBL', 'absent'], 'a pool\'s, another disk' => ['Cache', 'B', 'A', 'DISK_WRONG', 'swapped'],
         'a pool\'s, a new one' => ['Cache', 'N', '', 'DISK_NEW', 'main'], 'a pool\'s, out of service' => ['Cache', 'A', 'A', 'DISK_DSBL', 'main'],
         'the second parity, empty and meant to be' => ['Parity', '', '', 'DISK_NP_DSBL', null], 'the second parity, missing' => ['Parity', '', 'A', 'DISK_NP_MISSING', 'absent'], 'the second parity, out of service' => ['Parity', 'A', 'A', 'DISK_DSBL', null],
         'the second parity, a new one' => ['Parity', 'N', '', 'DISK_NEW', 'main'],
     ] as $what => [$type, $id, $due, $status, $want]) {
-        same("hippo places: $what", $want, $place(['Data' => 'disk1', 'Cache' => 'tank', 'Parity' => 'parity2'][$type], $type, $id, $due, $status));
+        same("hippo places: $what", $want, $place(['Cache' => 'tank', 'Parity' => 'parity2'][$type] ?? 'disk1', $type, $id, $due, $status));
+    }
+    foreach (['it is not there' => null, 'it is empty' => '', 'the boot drive alone' => "[\"flash\"]\nname=\"flash\"\ntype=\"Flash\"\nid=\"F\"\nstatus=\"DISK_OK\"\n"] as $what => $text) {
+        @unlink("$tmp/disks.ini");
+        $text === null || file_put_contents("$tmp/disks.ini", $text);
+        $places = hippoOpPlaces(['disks_ini' => "$tmp/disks.ini"], []);
+        same("hippo places: disks.ini: $what: nobody knows what the start would change, so it is no yes", ['main', ['do' => 'main']], [$places[0]['how'] ?? null, hippoMayStart([], [], $places, 'STOPPED', true)]);
     }
     same('hippo places: a new one, and no parity that would have to be kept right: Unraid empties nothing, and what it does he can\'t say', 'main', $place('disk1', 'Data', 'N', '', 'DISK_NEW', 'DISK_NP_DSBL'));
 }

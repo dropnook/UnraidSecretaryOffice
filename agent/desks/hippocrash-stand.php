@@ -247,7 +247,7 @@ function hippoRestartRuns(array $now): array
 {
     return hippoRestartFirst(array_map(function (string|int $name, array $x): array {
         $e = $x['e'];
-        $well = fn (): bool => $e !== null && !empty($e['ran']) && !$x['mute'] && in_array($x['head'], [null, 'half'], true) && !(hippoLacks($e) !== [] && !empty($e['boots'])) && ($e['table'] === null || hippoProofLess($e, (array) ($e['proof'] ?? []), max((int) $x['d']['mates'], (int) ($e['mates'] ?? 1)) < 2) === null);
+        $well = fn (): bool => $e !== null && !empty($e['ran']) && !$x['mute'] && in_array($x['head'], [null, 'half'], true) && !(hippoLacks($e) !== [] && !empty($e['boots'])) && ($e['table'] === null || hippoProofLess($e, (array) ($e['proof'] ?? ['unread' => true]), max((int) $x['d']['mates'], (int) ($e['mates'] ?? 1)) < 2) === null);
         return ['name' => (string) $name, 'state' => $x['state'], 'sure' => $x['cant'] !== 'placed' && ($x['d']['place'] === 'parity' || $well())];
     }, array_keys($now), $now));
 }
