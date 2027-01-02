@@ -280,7 +280,8 @@ const HIPPO_START = [
 
 /**
  * The page's code under node: [state => [place => the keys of everything that stands there]]. $lang: its sentences besides, as a reader sees them: [state => [place => [key => sentence]]].
- * `silent`, with the array stopped: the same page after the night shift hasn't answered for a while
+ * `silent`, with the array stopped: the same page after the night shift hasn't answered for a while. A state with `press` => {key, yes, answer, then}: that button is pressed besides, `yes`: and the yes of its dialog, which the agent answers so,
+ * and then his state is that one: `pressed`: {ask: the dialog, page, toasts, mood: his picture}
  */
 function hippoAdvicePage(string $tmp, array $states, string $lang = ''): array
 {
@@ -315,6 +316,7 @@ globalThis.setTimeout = (f) => { later.push(f); return later.length; };
 let skip = 0;
 const realNow = Date.now;
 Date.now = () => realNow() + skip;
+let asked = null, toasts = [], mood = null, given = null;
 let desk = null, parts = [], answer = null, stopped = false, hang = false, turns = 0;
 /** The buttons and links one can press there */
 const acts = (x) => { const l = []; walk(x, (y) => { if (['a', 'button'].includes(y.tag) && !y.disabled) l.push(y.textContent); }); return l; };
@@ -325,6 +327,7 @@ const own = {
   desk: (d) => { desk = d; }, desks: new Map([['hippocrash', { id: 'hippocrash', hired: true }]]), agent: { running: true }, config: {}, lang: 'en',
   deskHead: (d, o) => { const head = el('div'); head.append(typeof o.bubble === 'string' ? el('p', '', o.bubble) : o.bubble); return { head }; }, sectionHead: (title, text, ...more) => { const s = el('div'); s.append(...more.filter((x) => x && x.nodeType)); return s; }, place: (k, x) => x, pageFrom: (l, s) => s || '', withGreeting: (id, t) => t,
   stillOpen: () => stopped, startedWithoutData: () => false, scheduleTile: () => ({ id: 'schedule' }), loadState: (id, o, took) => (hang ? new Promise(() => {}) : Promise.resolve().then(() => took(answer))), store: () => null, storeJson: () => null, filterBar: () => ({ el: el('div'), read: () => ({}), done() {}, reset() {} }), fits: () => true,
+  dialog: (o) => { asked = o; return el('div'); }, toast: (t) => { toasts.push(t); }, setDeskMood: (id, m) => { mood = m; }, errorText: (e) => `‹errors.${e.key}›`, freshState: async () => true, api: { post: async () => given },
   keepInPlace: (x, f) => f(), places() {}, placesFrom() {}, pageHelp: () => el('div'), backupChip: () => el('span'), avatar: () => el('span'), subroute() {}, reveal() {},
 };
 globalThis.Office = new Proxy(own, { get: (t, k) => (k in t ? t[k] : () => el('div')) });
@@ -343,6 +346,19 @@ const open = (id) => {
 (async () => {
   const out = {};
   const states = JSON.parse(fs.readFileSync(process.argv[4], 'utf8'));
+  const pressed = async (name, press, root, more) => {
+    if (!press) return;
+    const tick = async () => { await null; await new Promise((r) => realTimeout(r, 0)); };
+    const all = () => { const x = el('div'); x.append(root, ...(more() === root ? [] : [more()])); return x; };
+    let b = null;
+    walk(all(), (x) => { if (!b && x.tag === 'button' && !x.disabled && x.textContent.includes(`‹${press.key}›`)) b = x; });
+    [asked, toasts, given] = [null, [], press.answer];
+    if (b) await b.onclick();
+    out[name].pressed = { found: !!b, ask: asked ? keys(asked.body) : null };
+    if (press.yes && asked) { await asked.buttons[asked.buttons.length - 1].act(); await tick(); }
+    if (press.then) { answer = { ok: true, state: press.then, age: 0 }; const run = later; later = []; run.forEach((f) => f()); await tick(); }
+    Object.assign(out[name].pressed, { page: keys(all()), toasts: toasts.flatMap((t) => keys(t)), mood });
+  };
   for (const [name, state] of Object.entries(states)) {
     stopped = !!state.stopped;
     own.agent.running = !stopped;
@@ -362,6 +378,7 @@ const open = (id) => {
       out[name].buttons = acts(root);
       hang = false;
     }
+    if (stopped) await pressed(name, state.press, root, () => root);
     off();
     if (stopped) { stopped = false; own.agent.running = true; answer = { ok: false }; await show('').then((x) => x[1]()); continue; }
     const [consult, off2, ward] = await show('');
@@ -369,6 +386,7 @@ const open = (id) => {
     let turn = null;
     const button = (k) => { turn = null; walk(parts.find((x) => x.id === 'file').section(), (x) => { if (x.tag === 'button' && x.textContent.includes(`‹${k}›`)) turn = x; }); return turn; };
     if (button('sheet.show')) { turn.onclick(); const paper = open('file'); out[name].sheet = keys(paper); const at = el('div'); walk(paper, (x) => { if (x.className === 'hc-sheet-disk') at.append(x); }); out[name].at_disk = keys(at); button('sheet.back').onclick(); }
+    await pressed(name, state.press, ward, () => open('schedule'));
     off2();
   }
   console.log(JSON.stringify(out));
@@ -425,9 +443,124 @@ function testHippoRules(): void
         check("hippo rules: … his last job never said how it ended: $what", ($x[4] ?? null) !== null || $may($x[1], $x[2] ?? [], $x[3] ?? true, null, 'look') === ['do' => 'look', 'name' => '']);
     }
     require_once OFFICE_DIR . '/src/hippocrash-stopped.php';
-    foreach (['nobody looked yet' => ['look', ['do' => 'look']], 'his last job never said how it ended' => ['waits', ['do' => 'look', 'name' => '']], 'this one first' => ['waits', ['do' => 'look', 'name' => 'tank']], 'he works' => ['works', ['do' => 'start'], ['do' => 'write']], 'he looks' => ['looks', ['do' => 'start'], ['do' => 'look']], 'yes' => [null, ['do' => 'start', 'pools' => [], 'none' => []]], 'yes, and one he never examined' => ['unsure', ['do' => 'start', 'pools' => [], 'none' => ['disk2']]], 'another one before the restart' => ['waits', ['do' => 'later', 'name' => 'tank']], 'one is missing' => ['unsure', ['do' => 'absent', 'name' => 'tank']], 'the array starts already' => [null, ['do' => 'wait']],
+    foreach (['nobody looked yet' => ['look', ['do' => 'look']], 'his last job never said how it ended' => ['waits', ['do' => 'look', 'name' => '']], 'this one first' => ['waits', ['do' => 'look', 'name' => 'tank']], 'Unraid reads anew what he has just written' => ['works', ['do' => 'settle']], 'he works' => ['works', ['do' => 'start'], ['do' => 'write']], 'he looks' => ['looks', ['do' => 'start'], ['do' => 'look']], 'yes' => [null, ['do' => 'start', 'pools' => [], 'none' => []]], 'yes, and one he never examined' => ['unsure', ['do' => 'start', 'pools' => [], 'none' => ['disk2']]], 'another one before the restart' => ['waits', ['do' => 'later', 'name' => 'tank']], 'one is missing' => ['unsure', ['do' => 'absent', 'name' => 'tank']], 'the array starts already' => [null, ['do' => 'wait']],
               'yes, but one pool is never to be formatted' => ['unsure', ['do' => 'start', 'pools' => ['tank']]], 'an answer nobody has thought of' => ['unsure', ['do' => 'brandnew']]] as $what => $x) {
         same("hippo rules: the notice above every page: $what", $x[0], officeHippoStoppedNotice(['begin' => $x[1], 'job' => $x[2] ?? null]));
+    }
+    $line = fn (array $begin): array => array_diff_key(officeHippoStoppedLine(['begin' => $begin, 'job' => null]), ['desk' => 1, 'page' => 1]);
+    same('hippo rules: the notice above every page: what he says goes first; where he speaks against the start, nothing of what comes back once the array runs; nothing to say: a way there, no more',
+        [['state' => 'look', 'first' => true], ['state' => 'waits', 'first' => true, 'stop' => true], ['state' => 'unsure', 'first' => true], []],
+        [$line(['do' => 'look']), $line(['do' => 'first', 'name' => 'tank']), $line(['do' => 'brandnew']), $line(['do' => 'start', 'pools' => [], 'none' => []])]);
+}
+
+/** What a user does on his page and what it says then: the date in the question, an examination that is refused or lost, his picture, and where only the forum helps */
+function testHippoPressed(): void
+{
+    if (testsNode() === '') {
+        check('hippo pressed: node is missing here - skipped', true);
+        return;
+    }
+    $of = function (string $label, callable $do): array {
+        $o = new HippoOpBench('hippo-pressed', $label);
+        try {
+            return $do($o);
+        } finally {
+            $o->close();
+        }
+    };
+    $op = fn (): array => ['v' => 1, 'time' => time(), 'stopped' => true, 'op' => hippoOpState($GLOBALS['hippoPaths'])];
+    $gone = fn (HippoOpBench $o) => [$o->b->write('sdh', HIPPO_MIB, str_repeat("\0", 2 * HIPPO_MIB)), $o->accident('sdh', 'zero')];           // a pool's only disk, its file system too
+    $shut = ['fsStatus' => 'Unmountable: Unsupported or no file system'];
+    $fresh = $of('mbr', function (HippoOpBench $o) use ($op): array { $o->accident('sdc', 'zero'); $o->job('look'); return $op(); });
+    $well = $of('mbr', function (HippoOpBench $o): array { $o->up(); return hippoAdviceRuns($o); });
+    $ill = $of('gpt', function (HippoOpBench $o) use ($gone, $shut): array { $o->up(); $gone($o); $GLOBALS['hippoBoot'] = 'boot-2'; $o->ini['tank'] = $shut + $o->ini['tank']; $o->up(); $o->b->exam(); $x = hippoAdviceRuns($o); $GLOBALS['hippoBoot'] = null; return $x; });
+    $stuck = $of('gpt', function (HippoOpBench $o) use ($gone, $op): array { $gone($o); $o->job('look'); return $op(); });
+    $runs = array_replace_recursive($well, ['mapping' => true, 'file' => ['run' => ['n' => 0, 'of' => 2, 'name' => 'disk1']]]);
+    $exam = fn (array $x): array => ['press' => $x + ['key' => 'exam.now', 'yes' => true]] + $well;
+    $later = $well;
+    $later['file']['at'] = $later['file']['last']['at'] = $well['file']['last']['at'] + 5;
+    $states = [
+        'ask' => ['press' => ['key' => 'op.go', 'answer' => ['ok' => true]]] + $fresh,
+        'refused' => $exam(['answer' => ['ok' => false, 'error' => ['key' => 'not_now_parity']]]),
+        'lost' => $exam(['answer' => ['ok' => true, 'state' => $runs], 'then' => $well]),
+        'done' => $exam(['answer' => ['ok' => true, 'state' => $runs], 'then' => $later]),
+        'ill' => ['press' => ['key' => 'none']] + $ill,
+        'stuck' => $stuck,
+    ];
+    $tmp = hardeningTmp('hippo-pressed-page');
+    @mkdir($tmp, 0700, true);
+    $page = hippoAdvicePage($tmp, $states);
+    exec('rm -rf ' . escapeshellarg($tmp));
+    if (isset($page['it said'])) {
+        same('hippo pressed: the page could be drawn', null, $page['it said'][0]);
+        return;
+    }
+    getenv('HIPPO_SHOW') !== false && print(json_encode(array_map(fn ($x) => $x['pressed'] ?? null, $page), JSON_PRETTY_PRINT));
+    $has = fn (?array $keys, string ...$want): array => array_map(fn (string $k): bool => in_array($k, (array) $keys, true), $want);
+    same('hippo pressed: the question before he writes, for a disk examined once: only if nobody divided it anew since that day', [true, true], [is_int($fresh['op']['disks'][0]['t'] ?? null), in_array('op.ask_since', (array) $page['ask']['pressed']['ask'], true)]);
+    same('hippo pressed: an examination the agent refuses: that, and why, stays on the page', [true, true], $has($page['refused']['pressed']['page'], 'exam.refused', 'errors.not_now_parity'));
+    same('hippo pressed: one that leaves nothing behind: said too, and not «done»', [true, true, false], [...$has($page['lost']['pressed']['page'], 'exam.failed', 'exam.why.lost'), in_array('exam.done', $page['lost']['pressed']['toasts'], true)]);
+    same('hippo pressed: one that went through: «done», and nothing of a failure', [false, false, true], [...$has($page['done']['pressed']['page'], 'exam.failed', 'exam.refused'), in_array('exam.done', $page['done']['pressed']['toasts'], true)]);
+    same('hippo pressed: his picture carries the mark while a disk needs somebody, and only then', ['alarm', ''], [$page['ill']['pressed']['mood'], $page['done']['pressed']['mood']]);
+    foreach (['ill' => ['consult', 'table'], 'stuck' => ['table']] as $what => $places) {
+        foreach ($places as $at) {
+            same("hippo pressed: where only the forum helps ($what, $at): the way there, what it will ask for, and what is left to hope for", [true, true, true], $has($page[$what][$at], 'board.forum', 'board.diag', 'board.hope'));
+        }
+    }
+}
+
+/** His picture with the Team Lead's red mark on it, packed with the desk */
+function testHippoPicture(): void
+{
+    $of = fn (string $f): string => (string) @file_get_contents(OFFICE_WEB . "/desks/$f");
+    [$a, $b] = [$of('hippocrash/avatar.svg'), $of('hippocrash/avatar-alarm.svg')];
+    preg_match('/<circle cx="50" cy="50" r="12".*(?=<\/svg>)/s', $of('caretaker/avatar-todo.svg'), $m);
+    $bare = fn (string $x): string => (string) preg_replace('/<title>.*?<\/title>/', '', $x);
+    same('hippo picture: the same picture, with the same mark the Team Lead has', str_replace('</svg>', ($m[0] ?? '?') . '</svg>', $bare($a)), $bare($b));
+}
+
+/** Two disks are ill: first the one nothing runs on any more, then the one whose files the server still has */
+function testHippoUrgent(): void
+{
+    $o = new HippoOpBench('hippo-urgent', 'gpt');
+    $boot = $GLOBALS['hippoBoot'] ?? null;
+    try {
+        $o->up();
+        $o->accident('sdh', 'zero');
+        $GLOBALS['hippoBoot'] = 'boot-2';
+        $o->ini['tank'] = ['fsStatus' => 'Unmountable: Unsupported or no file system'] + $o->ini['tank'];
+        $o->up();
+        $o->accident('sdc', 'zero', false);
+        $o->b->exam();
+        $x = hippoAdviceRuns($o)['patients'];
+        same('hippo urgent: the pool that isn\'t mounted stands before the disk that still runs', ['tank', 'disk1'], array_column(array_filter($x, fn (array $p): bool => $p['verdict'] === 'bad'), 'name'));
+    } finally {
+        $o->close();
+        $GLOBALS['hippoBoot'] = $boot;
+    }
+}
+
+/** Right after he has written, Unraid still says of the disk what was true before: for that long it is «one moment», and then the truth again */
+function testHippoOpSettles(): void
+{
+    $o = new HippoOpBench('hippo-settles');
+    try {
+        $o->accident('sdc', 'foreign');
+        $o->operate('disk1');
+        $o->ini['disk1']['status'] = 'DISK_WRONG';
+        $o->again();
+        $do = fn (): string => hippoOpState($GLOBALS['hippoPaths'])['begin']['do'];
+        unset($GLOBALS['hippoOpSettle']);
+        $at = $do();
+        $old = fn (int $s) => hippoOpNote(['at' => time() - $s - 5, 'end' => time() - $s] + hippoOps()[0]);
+        $old(31);
+        $then = $do();
+        $old(3);
+        $o->ini['disk1']['status'] = 'DISK_OK';
+        $o->again();
+        same('hippo settles: no yes and no alarm while Unraid reads the disk anew; half a minute later its own page has to say it; and as soon as it has read it, the array may start', ['settle', 'main', 'start'], [$at, $then, $do()]);
+    } finally {
+        $o->close();
     }
 }
 

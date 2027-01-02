@@ -232,11 +232,11 @@ function hippoWay(string $state, ?string $cant, bool $sheet, bool $head = false)
 
 /**
  * Nobody here can help, and nobody knows what is left of the files: may it be said that they have a chance as long as nothing is written to the disk. Not of a disk with faults, for every hour takes something from that one; not of one
- * whose key area is lost; nor of one that Unraid itself will write to, or that is well
+ * whose key area is lost; nor of one that Unraid itself will write to, or that is well; nor of one of several ($mates), for the others may have them all
  */
-function hippoHope(string $state, ?string $todo, ?string $cant, ?string $head = null): bool
+function hippoHope(string $state, ?string $todo, ?string $cant, ?string $head, int $mates): bool
 {
-    return in_array($state, ['gone', 'mark'], true) && $todo === 'forum' && !in_array($cant, ['errors', 'keys', 'new', 'placed', 'assigned', 'mine'], true) && !in_array($head, ['lost', 'other'], true);
+    return $mates < 2 && in_array($state, ['gone', 'mark'], true) && $todo === 'forum' && !in_array($cant, ['errors', 'keys', 'new', 'placed', 'assigned', 'mine'], true) && !in_array($head, ['lost', 'other'], true);
 }
 
 /**

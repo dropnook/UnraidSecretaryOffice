@@ -23,7 +23,7 @@ function disks(look, seen = true) {
     const cant = (seen && l.less) || no || (seen ? l.no : null);
     const stands = !seen ? 'unseen' : !l.state ? 'unknown' : l.less ? 'mark' : ['ok', 'end'].includes(l.state) ? (l.old ? 'lag' : 'ok') : l.leads === 'else' ? 'changed' : 'gone';
     const todo = stands === 'lag' ? 'restart' : !['gone', 'changed', 'mark'].includes(stands) ? null : !cant ? 'operate' : 'forum';
-    return { name: d.name, place: d.place, mates: d.mates || 1, state: stands, todo, cant, hurt: false, copy: !cant && seen && l.state === 'end', sheet: !no, id: d.id, size: d.size, label: gpt ? 'gpt' : 'mbr', fs: d.fs, luks: !!d.luks, text, sector: 512, t: NOW - 86400, look: seen ? { leads: null, ...l } : null, start: 32768, end: gpt ? 16896 : 0 };
+    return { name: d.name, place: d.place, mates: d.mates || 1, state: stands, todo, cant, hurt: false, hope: (d.mates || 1) < 2 && ['gone', 'mark'].includes(stands) && todo === 'forum' && !['errors', 'keys', 'new', 'placed', 'assigned', 'mine'].includes(cant), copy: !cant && seen && l.state === 'end', sheet: !no, id: d.id, size: d.size, label: gpt ? 'gpt' : 'mbr', fs: d.fs, luks: !!d.luks, text, sector: 512, t: NOW - 86400, look: seen ? { leads: null, ...l } : null, start: 32768, end: gpt ? 16896 : 0 };
   });
 }
 /** What the agent says of starting the array (hippoMayStart()), for these few cases */

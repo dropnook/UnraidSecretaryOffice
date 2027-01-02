@@ -34,8 +34,8 @@ let page = '';                     // his two pages: '' the consulting hours, 't
 let again = 0;                     // asks once more while a look is under way
 let asks = 0;                      // … how often it did, for the same state
 let age = 0;                       // s: how old the state was when it was answered, by the server's clock
-let unheard = null;                // … that didn't come about, or brought nothing: {what, name, text, last}, said beside its button until the next one
 let begun = null;                  // what the user just asked for: {what: exam | read | test, name, was, seen, ran}, until its end is known
+let unheard = null;                // an examination that didn't come about, or brought nothing: {what, name, text, last}, said beside its button until the next one
 const unfolded = new Set();        // the cards and rows opened in this visit
 
 const patients = () => (state && Array.isArray(state.patients) ? state.patients : []).filter((p) => p && typeof p.name === 'string');

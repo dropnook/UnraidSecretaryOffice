@@ -3301,7 +3301,7 @@ function testHippoAfterRestart(): void
             [$good($disk), $keys($p['disk1']), [$x['state'], $x['shut'], $x['way']['table']]]);
         $b->write('sdc', 0, str_repeat("\0", 32768));
         $b->kernel('sdc', []);
-        same('hippo restart: the table gone, no partition found: said at once, the examination finds the same, the good one stays', [['table_gone: @format @diag_too @ask'], ['table_gone: @format @diag_too @ask'], $was],
+        same('hippo restart: the table gone, no partition found: said at once, the examination finds the same, the good one stays', [['table_gone: @format @diag_too @ask @hope'], ['table_gone: @format @diag_too @ask @hope'], $was],
             [$keys($look($shut)['disk1']), $keys($exam($shut)['disk1']), $good($disk)]);
     });
 
@@ -3460,7 +3460,7 @@ function testHippoAfterRestart(): void
 
     // the page: the button under that very step, and the sentence that fits a disk that is shut
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
-    same('hippo restart: the button stands under the step that asks for it; the record says no «after 30 days» of a disk that is shut', [1, 1], [substr_count($js, "under('@exam_first', whyButton(p, c) || examButton('small'));"), substr_count($js, "d.shut ? 'file.changed_shut' : 'file.changed_text'")]);
+    same('hippo restart: the button stands under the step that asks for it; the record says no «after 30 days» of a disk that is shut', [1, 1], [substr_count($js, "under('@exam_first', whyButton(p, c) || examButton('small'), "), substr_count($js, "d.shut ? 'file.changed_shut' : 'file.changed_text'")]);
 }
 
 /** What stands in the file: his judgement, its boards, and the page's words for it. A board as its keys: one order on all of them */
@@ -3486,13 +3486,13 @@ function testHippoFileCases(): void
         same('hippo file cases: … examined: red, the server still runs; a pool of two has no way back on the sheet: copy, and ask', [['table_gone', 'bad', false, 'stay format diag_too copy ask']], $see($b, $ini)['tank']);
         $b->kernel('sdh', []);
         $GLOBALS['hippoBoot'] = 'boot-2';
-        same('hippo file cases: … restarted, no partition found: red, and what to do now', [['table_gone', 'bad', true, 'format diag_too ask']], $see($b, $ini)['tank']);
+        same('hippo file cases: … restarted, no partition found: red, and what to do now; nothing of what is lost, for it is one of two', [['table_gone', 'bad', true, 'format diag_too ask']], $see($b, $ini)['tank']);
         // an array disk: the kernel's partition goes with the table, the disk goes on through md
         $b->write('sdc', 0, str_repeat("\0", 32768));
         $b->kernel('sdc', []);
         same('hippo file cases: an array disk without its table that still runs, and nothing of its file system at its place: copy, and ask', [['table_gone', 'bad', false, 'stay format diag_too copy ask']], $see($b, $ini)['disk1']);
         $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => 'Unmountable: wrong or no file system']]);
-        same('hippo file cases: … not mounted any more: what to do now', [['table_gone', 'bad', true, 'format diag_too ask']], $see($b, $shut)['disk1']);
+        same('hippo file cases: … not mounted any more: what to do now', [['table_gone', 'bad', true, 'format diag_too ask hope']], $see($b, $shut)['disk1']);
         $x = $all($b, $shut, $now + 60)['disk1'];
         same('hippo file cases: … one advice: that it can\'t be mounted is a sentence there, no board of its own', [[], true], [array_values(array_intersect(array_column($x, 'sit'), HIPPO_SHUT)), $x[0]['p']['shut'] ?? null]);
         same('hippo file cases: … asleep: said all the same', 'table_gone', $see($b, array_replace_recursive($ini, ['disk1' => ['spundown' => '1']]))['disk1'][0][0] ?? null);

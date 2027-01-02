@@ -471,7 +471,7 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
         $p += $first ? ['first' => $first] : [];
         // … a partition that is missing on a disk Unraid starts from may be the one it starts from
         $calm = in_array($sit, ['table_lag', 'table_asked', 'head_half'], true) || $sit === 'table_less' && empty($e['boots']) || in_array($sit, ['table_changed', 'mark_changed', 'head_other'], true) && ($kind === 'parity' || ($sit === 'head_other' ? $after : !$after));
-        $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $kept, !empty($x['held']), $todo, !empty($x['more']), $first !== [], $calm, in_array('stuck', $way, true), $after && hippoHope($x['state'], $todo, $x['cant'] ?? null, $head))]];
+        $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $kept, !empty($x['held']), $todo, !empty($x['more']), $first !== [], $calm, in_array('stuck', $way, true), $after && hippoHope($x['state'], $sit === 'mark_gone' ? 'forum' : $todo, $x['cant'] ?? null, $head, max((int) ($d['mates'] ?? 1), (int) ($e['mates'] ?? 1))))]];
     }
     if (is_array($t = $f['tests'][$p['id']]['bad'] ?? null)) {              // until a thorough one passes: neither a short nor a cancelled one takes it back
         $out[] = ['sit' => 'selftest', 'level' => 'look', 'p' => ['name' => $place, 'id' => $p['id'], 'pool' => $name] + ($kind === 'pool' ? [] : ['array' => true]) + (is_int($t['at'] ?? null) ? ['since' => $t['at']] : []) + (($t['what'] ?? '') === 'read' ? ['read' => true] : []),
@@ -523,7 +523,7 @@ function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool 
         $kept => ['head_only'],
         default => [],
     };
-    return $board([...($after ? [] : ['stay']), 'format', ...$get, 'diag_too', ...($after ? [] : ['copy']), ...($way ? ($after ? [] : ['back']) : ['ask']), ...($way ? ['always'] : [])]);
+    return $board([...($after ? [] : ['stay']), 'format', ...$get, 'diag_too', ...($after ? [] : ['copy']), ...($way ? ($after ? [] : ['back']) : ['ask', ...($hope && $sit === 'mark_gone' ? ['hope'] : [])]), ...($way ? ['always'] : [])]);
 }
 
 /**

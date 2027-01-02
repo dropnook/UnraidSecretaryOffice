@@ -2266,6 +2266,12 @@ const notice = () => ({ hidden: byId['sso-notice'].hidden, text: text(byId['sso-
   // the array started without the data folder (another notice): no line of this kind
   O.setAgent({ running: false, no_data: { array: 'Started', dir: '/x' }, still: [{ desk: 'fans' }] });
   out.started = notice().text.includes('He keeps steering.');
+  // a desk that has something to say before the array is started: it, in bold, with its way there as a button, before everything else; `stop`: nothing of what comes back once the array runs
+  Object.assign(O.strings, { 'fans.still_look': 'Was a disk out?', 'fans.still_open': 'To him' });
+  const tags = (n) => (typeof n === 'string' || !n ? [] : [n, ...(n.children || []).flatMap(tags)]);
+  const first = (still) => { O.setAgent({ ...stopped, still: [{ desk: 'fans', page: 'table', state: 'look', ...still }, { desk: 'other' }] }); const all = tags(byId['sso-notice']); const t = text(byId['sso-notice']);
+    return [all.filter((n) => n.tag === 'strong').map(text)[0], all.filter((n) => n.tag === 'a').map((n) => [text(n), /\bbtn\b/.test(n.className || '')]), t.indexOf('Was a disk out?') < t.indexOf('The array is stopped.'), t.includes('The office waits'), t.includes('Another desk works on.')]; };
+  out.first = [first({ first: true }), first({ first: true, stop: true })];
   console.log(JSON.stringify(out));
   process.exit(0);
 })();
@@ -2287,6 +2293,8 @@ JS);
     same('always on S7 notice: the yes sends exactly the desk\'s action (X-Office, the csrf token), once', [['body' => ['a' => 'fans.hand_back'], 'office' => '1', 'csrf' => 'token']], $o['posts']);
     same('always on S7 notice: … and the notice follows the answer: «given back», no button any more', [true, []], [str_contains($o['after']['text'], 'He has given the fans back.'), $o['after']['buttons']]);
     same('always on S7 notice: a refusal is said and changes nothing', [2, 1, ['Give back…']], [$o['refused']['posts'], $o['refused']['toasts'], $o['refused']['notice']]);
+    same('always on S7 notice: what has to be read before the start: first, bold, with a button; whoever speaks against the start silences «it works again once the array runs»',
+        [['Was a disk out?', [['To him', true]], true, true, true], ['Was a disk out?', [['To him', true]], true, false, true]], $o['first']);
     same('always on S7 notice: only in the «array stopped» notice — the array started without the data folder says nothing of it', false, $o['started']);
 }
 
@@ -2386,7 +2394,7 @@ function testAlwaysOnStoppedView(): void
         substr_count($web, 'fopen(') === 1 && substr_count($web, 'rename(') === 1 && !preg_match('/\b(exec|shell_exec|system|passthru|popen|proc_open|posix_kill|file_put_contents)\s*\(/', $web) && stripos($web, 'pwm') === false);
     $core = (string) file_get_contents(OFFICE_WEB . '/assets/core.js');
     check('always on S7: the page\'s «array stopped» notice takes a line from each desk the messenger\'s info names (`still`) — in both notices (with and without the night watchman), no desk named in core.js',
-        substr_count($core, 'stillLines(') === 3 && stripos($core, 'fanboy') === false);
+        substr_count($core, 'stillLines(') === 5 && stripos($core, 'fanboy') === false);
     alwaysOnTStillNotice();
     foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
         $j = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/fanboy/lang/$lang.json"), true) ?: [];

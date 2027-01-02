@@ -5337,6 +5337,8 @@ async function opDoctor(browser) {
       const link = page.locator('#sso-notice a', { hasText: w.still_open });
       await link.waitFor({ timeout: 8000 }).catch(() => {});
       is(await link.count() === 1, 'stopped: the notice has no way to the operating table');
+      is(await page.evaluate((t) => { const n = document.querySelector('#sso-notice'); const s = n.querySelector('strong'); const a = n.querySelector('a.btn'); return !!s && s.textContent === t && Number(getComputedStyle(s).fontWeight) >= 600 && !!a && a.getBoundingClientRect().height >= 24; }, w.still_look), 'stopped: what comes before the start is not first, not bold, or its way there is no button');
+      await fits('stopped, the notice');
       await shot('4-gestoppt-empfang');
       if (await link.count()) await link.click();
       await page.waitForTimeout(200);
