@@ -920,6 +920,9 @@ function testHippoOpAway(): void
         }
         $o->ini['disk1'] = $was;
         $o->again();
+        $o->job('look');
+        $o->job('write', 'disk1', 'MODEL_SERIAL-disk1', (string) $o->shown('disk1')['look']['seen']);
+        $o->job('look');
 
         // he stumbles over one of them
         $o->accident('sdh', 'zero');
