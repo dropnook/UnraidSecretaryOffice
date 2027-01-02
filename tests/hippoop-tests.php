@@ -908,6 +908,19 @@ function testHippoOpAway(): void
         $o->job('look');
         same('hippo op away: operated on and looked at: nothing of it is left', ['start', [], []], [$state()['begin']['do'], $state()['away'], (array) (json_decode((string) file_get_contents(hippoFlashFile()), true)['hurt'] ?? [])]);
 
+        // a flash that takes nothing: it is known from his last look alone, however often he looks at the others
+        $o->accident('sdc', 'zero');
+        $o->job('look');
+        $o->ini['disk1'] = $gone;
+        $o->again();
+        foreach (['once', 'twice'] as $what) {
+            file_put_contents(hippoFlashFile(), json_encode(['hurt' => []] + readJson(hippoFlashFile())));
+            $o->job('look');
+            same("hippo op away: taken out, the flash took nothing, the others looked at $what: still", [['disk1'], 'missing'], [array_column($state()['away'], 'name'), $state()['begin']['do']]);
+        }
+        $o->ini['disk1'] = $was;
+        $o->again();
+
         // he stumbles over one of them
         $o->accident('sdh', 'zero');
         $n = 0;
