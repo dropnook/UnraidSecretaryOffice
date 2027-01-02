@@ -32,10 +32,10 @@ const begin = (o) => {
   const unsure = o.disks.find((d) => d.state === 'unknown');
   const first = ill.find((d) => d.todo === 'operate');
   const broken = o.ops.find((x) => x.broken);
-  return broken ? { do: 'look', name: broken.name } : !o.at ? { do: 'look' } : o.away.length ? { do: 'missing', name: o.away[0].name } : first ? { do: 'first', name: first.name } : ill.some((d) => d.place !== 'pool') ? { do: 'ask', name: ill[0].name, ...(ill[0].state === 'changed' ? { own: true } : {}) } : o.disks.some((d) => d.state === 'lag') ? { do: 'restart' } : unsure ? { do: 'unsure', name: unsure.name } : { do: 'start', pools: ill.map((d) => d.name), none: o.disks.filter((d) => d.state === 'none').map((d) => d.name) };
+  return o.job || !o.stopped && !broken ? { do: 'wait' } : broken ? { do: 'look', name: broken.name } : !o.at ? { do: 'look' } : o.away.length ? { do: 'missing', name: o.away[0].name } : first ? { do: 'first', name: first.name } : ill.some((d) => d.place !== 'pool') ? { do: 'ask', name: ill[0].name, ...(ill[0].state === 'changed' ? { own: true } : {}) } : o.disks.some((d) => d.state === 'lag') ? { do: 'restart' } : unsure ? { do: 'unsure', name: unsure.name } : { do: 'start', pools: ill.map((d) => d.name), none: o.disks.filter((d) => d.state === 'none').map((d) => d.name) };
 };
 const state = (o) => {
-  const all = { v: 1, time: NOW, array: 'Stopped', stopped: true, auto: true, disks: disks({}), away: [], at: NOW - 60, job: null, said: { at: NOW - 60, do: 'look', name: '', id: '', no: null }, ops: [], saves: [], ...o };
+  const all = { v: 1, time: NOW, array: 'Stopped', stopped: true, long: false, auto: true, disks: disks({}), away: [], at: NOW - 60, job: null, said: { at: NOW - 60, do: 'look', name: '', id: '', no: null }, ops: [], saves: [], ...o };
   all.begin = begin(all);
   all.ops = all.ops.map((x) => (x.holds ? { ...x, steps: [all.begin, ...x.steps] } : x));
   return { v: 1, time: NOW, stopped: true, op: all };
@@ -60,6 +60,10 @@ const out = {
   'op-none': state({ auto: false, disks: disks({ disk2: { old: true } }), saves: [`disk1-${home.file.disks.find((d) => d.name === 'disk1').id.slice(-4)}-20261220-101500-start.img`] }),
   'op-ill': state({ disks: disks({ ...ill, reise: { no: 'proof', state: 'gone', now: '', parts: 0 } }) }),
   'op-works': state({ disks: disks(ill), job: { do: 'write', step: 'write', name: 'disk2', at: NOW } }),
+  // he takes it back: all was well before, and that is no yes now
+  'op-undoing': state({ job: { do: 'undo', step: 'write', name: 'disk2', at: NOW }, ops: [op({ phase: 'undoing', undo: 'nothing', holds: false, steps: [] })] }),
+  // the array starts, and doesn't come to an end
+  'op-long': state({ array: 'Starting', stopped: false, long: true }),
   'op-done': state({ said: { at: NOW - 280, do: 'write', name: 'disk2', id: d2.id, no: null, op: '20261224-131500-3f1a', log: false }, ops: [op({})] }),
   'op-no': state({ disks: disks(ill), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'held_open' } }),
   'op-half': state({ disks: disks({ disk2: ill.disk2 }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'half', op: '20261224-131500-3f1a' }, ops: [op({ phase: 'half', no: 'half', ...bad })] }),

@@ -132,7 +132,8 @@ function hippoOpStopped(array $var, array $paths): bool
  */
 function hippoOpGuard(array $paths): array
 {
-    return ["grep -qxF 'fsState=\"Stopped\"' " . ($paths['var_ini'] ?? '/var/local/emhttp/var.ini'), '[ -z "$({ ls ' . ($paths['block'] ?? '/sys/class/block') . ' || echo md1; } | grep "^md[0-9]")" ]'];
+    $block = $paths['block'] ?? '/sys/class/block';
+    return ["grep -qxF 'fsState=\"Stopped\"' " . ($paths['var_ini'] ?? '/var/local/emhttp/var.ini'), "[ -d $block ]", "( for X in $block/md[0-9]*; do [ ! -e \$X ] || exit 1; done )"];
 }
 
 /**

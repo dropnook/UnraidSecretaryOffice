@@ -5274,6 +5274,7 @@ async function opDoctor(browser) {
       const has = async (k, v = {}) => (await text()).includes(Object.entries(v).reduce((t, [a, b]) => t.replaceAll(`{${a}}`, b), w[k]).replace(/⟦|⟧/g, '').replace(/\s+/g, ' ').slice(0, 60));
       const button = (k) => page.locator('#sso-desk button', { hasText: new RegExp(`^\\s*${w[k]}\\s*$`) });
       const shot = async (n) => { if (process.env.UC_SHOTS && lang === 'de') await page.screenshot({ path: path.join(process.env.UC_SHOTS, `${n}-${width}.png`), fullPage: true }); };
+      const plain = (k) => w[k].replace(/⟦|⟧/g, '');
       const fits = async (n) => is(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${n}: wider than the window`);
       const open = async (s, at = '#/hippocrash/table') => { now = s; await page.goto('about:blank'); await page.goto(`${h.url}${at}`, { waitUntil: 'load' }); await page.locator('#sso-desk .section').first().waitFor({ timeout: 8000 }).catch(() => is(false, `${at}: nothing drawn`)); await page.waitForTimeout(250); };
       const own = () => page.locator('#sso-desk .hc-op button, #sso-desk .hc-free button').count();
@@ -5284,9 +5285,11 @@ async function opDoctor(browser) {
       is(await has('case.table_gone', { name: 'disk2' }) && await order('board.stay_op', 'board.format', 'board.copy', 'board.safe_op', 'board.back_op') && !await has('board.ask'), 'running: the case, or what to do in its order is missing');
       is(await page.locator('#sso-desk .hc-board ol > li').count() === 4 && await page.locator('#sso-desk .hc-board ol > li .hc-act').count() >= 1, 'running: the steps are not numbered, or have no button');
       is(!await own() && !await button('op.go').count(), 'running: a button on the operating table that writes');
+      is(await page.locator('#sso-desk .hc-board ol > li', { hasText: plain('board.back_op') }).locator('a[href="/Main"]').count() === 1, 'running: no way to where the array is stopped');
       await fits('running');
       await shot('1-array-laeuft');
       await open(state('table-array'), '#/hippocrash');
+      is(/(^|\D)0(\D|$)/.test((await page.locator('#sso-desk [data-place="tile.smart"]').first().innerText()).replace(/\s+/g, ' ')), 'the SMART tile counts a disk that has only lost its table');
       const same = await page.locator('#sso-desk .hc-board ol > li').evaluateAll((l) => l.map((x) => x.firstChild.textContent));
       await open(state('table-array'));
       is(JSON.stringify(await page.locator('#sso-desk .hc-board ol > li').evaluateAll((l) => l.map((x) => x.firstChild.textContent))) === JSON.stringify(same), 'running: the consulting hours and the operating table say two things');
@@ -5318,6 +5321,9 @@ async function opDoctor(browser) {
       await page.locator('#sso-desk [data-place="file:disk2"]').click();
       await page.waitForTimeout(250);
       is(await has('file.todo.operate') && !await button('file.mine').count(), 'the record: not the operating table, or «that was me» for an accident');
+      await button('sheet.show').first().click();
+      await page.waitForTimeout(300);
+      is(await page.evaluate((id) => (document.querySelector('.hc-sheet-disk h3') || {}).textContent?.includes(id), state('table-array').file.disks.find((x) => x.name === 'disk2').id), 'the sheet: its first block is not the ill disk\'s');
       await open(state('table'), '#/hippocrash');
       const to = page.locator('#sso-desk a', { hasText: w['op.to'] });
       is(await to.count() >= 1, 'the consulting hours: no way to the operating table');
@@ -5333,6 +5339,8 @@ async function opDoctor(browser) {
       is(await link.count() === 1, 'stopped: the notice has no way to the operating table');
       await shot('4-gestoppt-empfang');
       if (await link.count()) await link.click();
+      await page.waitForTimeout(200);
+      is(!await link.isVisible(), 'stopped: the notice shows the way to the page one is on');
       await button('op.look').waitFor({ timeout: 8000 }).catch(() => {});
       is(await button('op.look').count() === 1 && !asked().length, 'stopped: not exactly one button «look», or something was asked for before the click');
       is(!await page.locator('#sso-desk .tab, #sso-desk [role=tab]').count(), 'stopped: the consulting hours can be chosen');
@@ -5343,6 +5351,8 @@ async function opDoctor(browser) {
       await button('op.look').click();
       now = state('op-ill');
       await button('op.again').waitFor({ timeout: 8000 }).catch(() => {});
+      is(!await has('op.next.first') && await has('op.next.wait'), 'asked to look: what was true before the click is still said');
+      await page.waitForFunction(() => document.querySelector('#sso-desk .hc-op button:not([disabled])'), null, { timeout: 8000 }).catch(() => {});        // (for four seconds after a click he counts as at work)
       is(asked().length === 1 && asked()[0].action === 'hippocrash.op_look', `asked for: ${JSON.stringify(asked().map((p) => p.action))}`);
 
       is(await button('op.go').count() === 2, `ill: ${await button('op.go').count()} buttons that write, not 2`);
@@ -5394,6 +5404,7 @@ async function opDoctor(browser) {
       await page.waitForTimeout(900);
       const sent = asked()[1] || {};
       is(asked().length === 2 && sent.action === 'hippocrash.op_write' && JSON.stringify([sent.data.disk, sent.data.id, sent.data.seen]) === JSON.stringify(['disk2', d.id, d.look.seen]), `written: sent ${JSON.stringify(asked().slice(1))}`);
+      is(await has('op.next.wait') && !await has('op.next.start') && !await has('op.none') && await has('bubble.table_works'), 'at work: the array may be started, or nothing says that it may not');
       is(await has('op.step.write_write', { name: D2 }) && await page.locator('#sso-desk .hc-work .spin').count() === 1, 'at work: the step or the wave is missing');
       is(await page.locator('#sso-desk button:not([disabled])', { hasText: new RegExp(`${w['op.go']}|${w['op.again']}`) }).count() === 0, 'at work: a button can be clicked');
       await shot('8-arbeitet');
@@ -5412,6 +5423,7 @@ async function opDoctor(browser) {
       await page.waitForTimeout(500);
       is(asked().length === 3 && asked()[2].action === 'hippocrash.op_undo' && asked()[2].data.op === now.op.ops[0].op, 'undo: not sent, or not for this operation');
       for (const [name, keys] of [['op-no', ['op.failed', 'op.no.held', 'op.auto', 'op.next.first']], ['op-half', ['op.bad', 'op.half', 'op.undo', '-op.failed', '-op.next.start', 'op.next.first']], ['op-broken', ['op.broken', 'op.next.look', 'op.go', '-op.back']], ['op-none', ['op.none', 'op.next.restart', '-op.auto', 'op.left']],
+        ['op-undoing', ['op.step.undo_write', 'op.next.wait', 'bubble.table_works', '-op.next.start', '-op.none', '-op.back']], ['op-long', ['op.wait', 'op.wait_long', 'board.diag', 'bubble.table_wait', '-op.next.start', '-op.next.wait', '-bubble.table_cant', '-op.auto']],
         ['op-cant', ['op.no.proof', 'op.no.long', 'op.by_forum', '-op.failed', 'op.next.ask', 'bubble.table_cant']], ['op-unsure', ['op.none_seen', 'op.rest', 'op.no.unread', 'bubble.table_cant', '-op.next.start']], ['op-own', ['op.next.ask_own', 'op.no.other', 'op.by_forum', 'bubble.table_cant', '-op.next.ask', '-op.next.start']], ['op-failed', ['op.no.failed', '-op.failed', 'op.back', 'op.next.restart', '-op.auto']], ['op-astray', ['op.astray', 'op.astray_do', 'op.no.half', '-op.failed']]]) {
         await open(state(name));
         for (const k of keys) is(k[0] === '-' ? !await has(k.slice(1), { name: D2 }) : await has(k, { name: D2, names: D2 }), `${name}: «${k}» is missing (-: there)`);
