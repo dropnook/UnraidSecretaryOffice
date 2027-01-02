@@ -41,7 +41,7 @@ function officeHippoStopped(?array $agent = null, ?string $run = null, ?int $now
 
 /**
  * What the «array stopped» notice says of him, by the one answer his page gives to «may the array be started» (agent: hippoMayStart()). works, looks: he is at it, nobody starts the array now · waits: a disk comes first · restart: the server,
- * once · unsure: of one disk he can't say, or a pool isn't to be formatted: to be read before the start · null: nothing speaks against it, or nobody has looked yet. An answer that isn't known here is no yes
+ * once · unsure: what he says has to be read before the start · look: nobody has looked yet, and nothing was wrong before · null: nothing speaks against it. An answer that isn't known here is no yes
  */
 function officeHippoStoppedNotice(array $s): ?string
 {
@@ -50,11 +50,11 @@ function officeHippoStoppedNotice(array $s): ?string
     }
     $b = (array) ($s['begin'] ?? []);
     return match ($b['do'] ?? 'look') {
-        'look' => isset($b['name']) ? 'waits' : null,
-        'missing', 'first', 'ask', 'new' => 'waits',
+        'look' => isset($b['name']) ? 'waits' : 'look',
+        'missing', 'first', 'ask', 'new', 'later' => 'waits',
         'restart' => 'restart',
         'wait' => null,                 // (without a job: the array starts or stops)
-        'start' => ($b['pools'] ?? []) === [] ? null : 'unsure',
+        'start' => [...($b['pools'] ?? []), ...($b['none'] ?? [])] === [] ? null : 'unsure',
         default => 'unsure',
     };
 }
@@ -63,7 +63,7 @@ function officeHippoStoppedNotice(array $s): ?string
 function officeHippoStoppedState(array $agent, ?string $run = null): ?array
 {
     $s = officeHippoStopped($agent, $run);
-    return $s === null ? null : ['ok' => true, 'agent' => $agent, 'state' => ['v' => 1, 'time' => $s['time'], 'stopped' => true, 'op' => $s], 'age' => 0, 'stale' => false, 'refreshing' => false, 'refresh_after' => 30];
+    return $s === null ? null : ['ok' => true, 'agent' => $agent, 'state' => ['v' => 1, 'time' => $s['time'], 'stopped' => true, 'op' => $s], 'age' => max(0, time() - $s['time']), 'stale' => false, 'refreshing' => false, 'refresh_after' => 30];
 }
 
 /** A click on his operating table: into RAM, a new 0600 file renamed into place, only into a real folder of root's own (never made here, never through a link) */

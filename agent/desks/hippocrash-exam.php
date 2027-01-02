@@ -953,7 +953,7 @@ function hippoStillRuns(array $e, array $d, array $starts): bool
 /**
  * What he can say of every disk's file without reading one: place => {state: hippoFileStands(), todo: hippoWay(), run: its file system is mounted, table: what stands on the disk in the place of the good one (none | other), after: the server doesn't work with it any more, part: of the mark only something is missing, no
  * other one stands there, head: what is wrong with an encrypted disk's header: gone — the good one is kept | lost — it isn't | other — a whole one, another's | half — one of its two copies, the disk still opens | null, open: it is open now, way: {table,
- * marks, head}: has the sheet blocks for it, held: it is open with the header the record knows — so «That was me» isn't asked about its mark —, cant: why he wouldn't operate on it, e: its entry|null, d: hippoFileDisks()}. $disks: disks.ini
+ * marks, head}: has the sheet blocks for it, held: it is open with the header the record knows — so «That was me» isn't asked about its mark —, cant: why he wouldn't operate on it, mute: the last examination got nothing out of it, e: its entry|null, d: hippoFileDisks()}. $disks: disks.ini
  */
 function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/class/block', ?string $boot = null): array
 {
@@ -988,7 +988,7 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         $todo = $todo === 'again' && $cant === 'unread' || in_array($todo, ['operate', 'sheet', 'forum', 'again'], true) && $state === 'gone' && hippoOpOpen(diskstateId($d), (int) ($e['seen'] ?? 0)) ? 'examine' : $todo;
         $out[(string) $name] = ['state' => $state, 'todo' => $todo, 'run' => ($d['fsStatus'] ?? '') === 'Mounted' || $d['up'], 'table' => $state !== 'gone' ? null : (!empty($e['gone']['other']) || is_array($e['new'] ?? null) ? 'other' : 'none'), 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'part' => $state === 'mark' && (!$e['mark']['marks'] || $e['mark']['uuid'] === $e['uuid']),
                                 'head' => empty($e['torn']) || $new ? null : (!empty($e['torn']['other']) ? 'other' : (!empty($e['torn']['half']) ? 'half' : (empty($e['head']) ? 'lost' : 'gone'))), 'open' => $open !== null, 'held' => $held,
-                                'way' => array_map(fn (string $w): bool => !empty($sheet[$w]), ['table' => 'table', 'marks' => 'marks', 'head' => 'head']), 'cant' => $cant, 'e' => $e, 'd' => $d];
+                                'way' => array_map(fn (string $w): bool => !empty($sheet[$w]), ['table' => 'table', 'marks' => 'marks', 'head' => 'head']), 'cant' => $cant, 'mute' => in_array((string) $name, (array) ($file['last']['skipped'] ?? []), true) && (int) ($e['seen'] ?? 0) < (int) ($file['last']['at'] ?? 0), 'e' => $e, 'd' => $d];
     }
     // what hit one disk may have hit another, and that one still works as long as the server doesn't start: was every other one he has a table of examined since (or in the very examination that found it)
     $exam = is_int($file['at'] ?? null) && is_int($file['last']['at'] ?? null) ? [$file['at'], $file['last']['at']] : [PHP_INT_MAX, 0];

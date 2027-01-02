@@ -458,8 +458,9 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
             + ($sit === 'table_less' ? ['less' => hippoLacks($e)] + (!empty($e['boots']) ? ['boots' => true] : []) : [])
             + ($sit === 'table_gone' && ($x['table'] ?? null) === 'other' ? ['other' => true] : [])
             + ($x['state'] === 'gone' && in_array($todo, ['sheet', 'forum', 'examine'], true) && is_string($x['cant'] ?? null) ? ['cant' => $x['cant']] : []);
-        // a restart would take the files of every disk whose table is gone with it: those first
-        $first = $sit === 'table_lag' ? array_map('strval', array_keys(array_filter($f['file'], fn (array $y): bool => $y['state'] === 'gone' && $y['todo'] !== 'wait'))) : [];
+        // a restart would take the files of every disk with it that only the server still knows: those first — and one nobody has examined is examined
+        $first = $sit === 'table_lag' ? hippoRestartRuns($f['file']) : [];
+        $x['more'] = $first ? array_filter($first, fn (string $n): bool => in_array($f['file'][$n]['state'], ['ok', 'none', 'asked'], true) && $f['file'][$n]['head'] === null && $f['file'][$n]['cant'] !== 'placed') !== [] : $x['more'] ?? false;
         $p += $first ? ['first' => $first] : [];
         // … a partition that is missing on a disk Unraid starts from may be the one it starts from
         $calm = in_array($sit, ['table_lag', 'table_asked', 'head_half'], true) || $sit === 'table_less' && empty($e['boots']) || in_array($sit, ['table_changed', 'mark_changed', 'head_other'], true) && ($kind === 'parity' || ($sit === 'head_other' ? $after : !$after));
@@ -482,7 +483,7 @@ function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool 
 {
     $board = fn (array $say): array => array_map(fn (string $k): array => $k === 'always' ? ['always', DISKSTATE_PARTS['always']] : ["@$k", HIPPO_PARTS[$k]], $say);
     if ($sit === 'table_lag') {
-        return $board([$later ? 'lag_later' : 'lag']);
+        return $board($later ? ['lag_later', ...($more ? ['exam_more'] : [])] : ['lag']);
     }
     if ($sit === 'table_asked') {
         return $board(['stay_op', 'exam_ask']);

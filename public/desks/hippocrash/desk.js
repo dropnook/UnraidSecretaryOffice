@@ -389,6 +389,7 @@ function caseBox(p, c, top, flat) {
     under('@exam_first', whyButton(p, c) || examButton('small'));
     under('@exam_more', examButton('small'));
     under('@exam_ask', examButton('small'));
+    under('@lag', ...opAuto().map((x) => el('span', '', x)));
     under('@why_first', whyButton(p, c));
     toSheet(c, s.at, steps);
     under(s.at.diag !== undefined ? 'diag' : '@diag_too', linkButton(T('board.diag'), '/Tools/Diagnostics'));
@@ -2033,6 +2034,11 @@ const PAGES = () => [{ id: '', text: T('page.consult') }, { id: 'table', text: T
 let table = null;
 let tableAgain = 0;
 let tableAsked = 0;                // ms: a click just left for the night shift — until its job is seen
+let tableHeard = 0;                // ms: how old what the page shows is — the night shift keeps it fresh every few seconds
+let tableQuiet = 0;
+const TABLE_QUIET = 15000;
+/** Nobody has answered for a while: nothing that stood here is a yes any more, and nobody takes a click */
+const opSilent = () => !!table && Date.now() - tableHeard >= TABLE_QUIET;
 const opDisks = () => (table && Array.isArray(table.disks) ? table.disks : []).filter((d) => d && typeof d.name === 'string');
 const opJob = () => (table && table.job && typeof table.job === 'object' ? table.job : null);
 const ops = () => { const o = table || (state && state.op) || {}; return (Array.isArray(o.ops) ? o.ops : []).filter((x) => x && typeof x.op === 'string' && typeof x.name === 'string'); };
@@ -2044,7 +2050,12 @@ function tookTable(j) {
   const s = j.ok && j.state && j.state.stopped ? j.state.op : null;
   if (!s && !table) return false;
   const was = table;
-  if (s) table = s;
+  if (s) {
+    table = s;
+    tableHeard = Date.now() - 1000 * (j.age || 0);
+    clearTimeout(tableQuiet);
+    tableQuiet = setTimeout(() => { if (view && table) render(); }, Math.max(0, TABLE_QUIET - 1000 * (j.age || 0)) + 50);           // … even when a question never comes back
+  }
   if (opJob()) tableAsked = 0;
   if (!s && Office.agent.running) {
     table = null;
@@ -2084,7 +2095,7 @@ function opButton(text, fn, cls = '') {
 }
 
 /** Why not, in a sentence: every reason the agent has (hippoOpCant(), hippoOpHeld(), hippoOpWrite()) */
-const opNo = (no, p) => { const k = String(no).startsWith('held_') ? 'held' : no === 'astray' ? 'half' : no; const v = { examine: T('exam.now'), ...p }; return Office.has(`${ID}.op.no.${k}`) ? T(`op.no.${k}`, v) : T('op.no.failed', v); };
+const opNo = (no, p) => { const k = String(no).startsWith('held_') ? 'held' : no === 'astray' ? 'half' : no === 'placed' && table ? 'placed_stopped' : no; const v = { examine: T('exam.now'), ...p }; return Office.has(`${ID}.op.no.${k}`) ? T(`op.no.${k}`, v) : T('op.no.failed', v); };
 /** After a restart Unraid may start the array by itself, with a disk that is still ill: then that is switched off first. Nothing where it is off already */
 const opAuto = () => ((table || (state && state.op) || {}).auto ? [T('op.auto')] : []);
 const kb = (bytes) => fmt.number(bytes / 1024, bytes % 1024 ? 1 : 0);
@@ -2160,7 +2171,7 @@ function opStopped() {
     const c = el('div', `callout${table.long ? ' warn' : ''}`, T('op.wait'));
     if (table.long) {
       c.append(' ', T('op.wait_long'));
-      if (opAway().length || opDisks().some((d) => ['gone', 'changed'].includes(d.state))) opAuto().forEach((x) => c.append(el('br'), el('span', '', x)));
+      opAuto().forEach((x) => c.append(el('br'), el('span', '', x)));
       c.appendChild(el('div', 'hc-act')).appendChild(linkButton(T('board.diag'), '/Tools/Diagnostics'));
     }
     out.push(c);
@@ -2179,19 +2190,19 @@ function opStopped() {
   const look = (again) => opButton(T(again ? 'op.again' : 'op.look'), () => opSend('op_look'), again ? 'small plain' : '');
   if (!table.at) {
     const c = el('div', 'hc-free');
-    c.append(Office.avatar(ID, true), el('p', '', T('op.look_first')), el('small', '', T('op.look_text')));
+    c.append(Office.avatar(ID, true), el('p', '', T(table.begin && table.begin.name === undefined ? 'op.look_first' : 'op.next.look')), el('small', '', T('op.look_text')));
     c.appendChild(el('div', 'hc-act')).appendChild(look(false));
     out.push(c);
     return out;
   }
-  const ill = opDisks().filter((d) => ['gone', 'changed'].includes(d.state));
+  const ill = opDisks().filter((d) => ['gone', 'changed', 'mark'].includes(d.state));
   const half = opDisks().filter((d) => d.copy);               // well, and only a GPT's second copy is missing: he can write it, and nothing waits for it
   const fine = opDisks().filter((d) => ['ok', 'lag', 'alike'].includes(d.state) && !d.copy);
-  const rest = opDisks().filter((d) => !['ok', 'lag', 'alike', 'gone', 'changed'].includes(d.state));
+  const rest = opDisks().filter((d) => !['ok', 'lag', 'alike', 'gone', 'changed', 'mark'].includes(d.state));
   const begin = opWorks() ? { do: 'wait' } : table.begin || { do: 'look' };          // he works, or was asked to just now: what was true before is no yes any more
   // may the array be started: one answer for the whole page (hippoMayStart()). After an operation it is the first step on that card
   if (!opTop().some((o) => o.holds)) out.push(el('div', `callout${begin.do === 'start' && ![...(begin.pools || []), ...(begin.none || [])].length ? '' : ' warn'}`, nextText(begin)));
-  if (!opTop().some((o) => o.holds) && nextForum(begin)) out[out.length - 1].appendChild(el('div', 'hc-act')).appendChild(forumButton());
+  if (!opTop().some((o) => o.holds) && nextAct(begin)) out[out.length - 1].appendChild(nextAct(begin));
   const say = (l) => Office.namesSome(l.map(placeName));
   const sum = el('div', 'hc-part-box');
   if (!ill.length && !opAway().length && !opTop().some(opBad) && begin.do !== 'wait' && !(begin.do === 'look' && table.at)) sum.appendChild(el('strong', '', `${T(rest.length ? 'op.none_seen' : 'op.none')} `));
@@ -2200,7 +2211,7 @@ function opStopped() {
   out.push(...ill.map(opPatient), ...half.map(opPatient), sum);
   if (rest.length) {
     const box = el('div', 'hc-part-box');
-    box.append(el('h4', '', T('op.rest')), list(rest.map((d) => `${placeName(d)}: ${opNo(d.cant || (d.state === 'unseen' ? 'unseen' : 'unread'), { name: placeName(d) })}`)));
+    box.append(el('h4', '', T('op.rest')), list(rest.map((d) => `${placeName(d)}: ${opNo(d.cant || (d.state === 'unseen' ? 'unseen' : 'unread'), { name: placeName(d) })}${String(d.cant).startsWith('held') ? [' ', ...opAuto()].join('') : ''}`)));
     out.push(box);
   }
   return out;
@@ -2214,7 +2225,7 @@ function opPatient(d) {
     const by = d.todo === 'wait' ? [] : d.todo === 'again' ? (String(d.cant).startsWith('held') ? opAuto() : []) : [T(d.todo === 'sheet' ? 'op.by_sheet' : 'op.by_forum')];
     const forum = by.length && d.todo !== 'again' ? el('div', 'hc-act') : null;
     if (forum) forum.appendChild(forumButton());
-    return opCard(d, T(`op.state.${l.state === 'other' ? 'other' : 'gone'}`, { name }), [opNo(d.cant, { name }), ...by], [forum]);
+    return opCard(d, T(`op.state.${d.state === 'mark' ? 'mark' : l.state === 'other' ? 'other' : 'gone'}`, { name }), [opNo(d.cant, { name }), ...by], [forum]);
   }
   const good = tableLines(d.text);
   const now = l.state === 'other' ? T('op.now_other', { n: l.parts }) : l.state === 'gone' ? T('op.today_none') : T('op.now_torn');
@@ -2245,17 +2256,23 @@ const opBad = (o) => o.broken || ['half', 'astray', 'undo_half'].includes(o.phas
  * off is told by the next look already. Every other one is a line of the past
  */
 const opTop = () => (opWorks() ? [] : ops().filter((o) => o.last && (o.holds ? (o.steps || []).length : opBad(o) ? !o.over : o.phase === 'undone' && o.told === false)));
-/** What comes next, in a sentence: a step of an operation, or whether the array may be started (agent: {do, name, pools}) */
+/** What comes next, in a sentence: a step of an operation, or whether the array may be started (agent: hippoMayStart()). A word this page doesn't know is no yes */
 function nextText(s) {
-  const pools = Array.isArray(s.pools) ? s.pools : [];
-  const at = (name) => placeName([...opDisks(), ...filed()].find((d) => d.name === name) || { name });
-  const none = Array.isArray(s.none) ? s.none : [];
-  const own = s.do === 'ask' && s.own;
-  return [T(`op.next.${s.do === 'start' && pools.length ? 'start_pools' : own ? 'ask_own' : s.do}`, { name: s.name ? at(s.name) : '', names: Office.namesSome(pools.map(at)), n: pools.length, ...(own ? { ok: T('file.mine') } : {}) }),
-    none.length ? T('op.next.start_none', { names: Office.namesSome(none.map(at)), n: none.length }) : ''].filter(Boolean).join(' ');
+  const all = [...opDisks(), ...filed()];
+  const at = (name) => placeName(all.find((d) => d.name === name) || { name });
+  const some = (key, names) => (Array.isArray(names) && names.length ? [T(`op.next.${key}`, { names: Office.namesSome(names.map(at)), n: names.length })] : []);
+  const key = s.do === 'ask' && s.own ? 'ask_own' : s.do === 'swapped' && s.pool ? 'swapped_pool' : Office.has(`${ID}.op.next.${s.do}`) ? s.do : 'unknown';
+  const name = s.name ? at(s.name) : '';
+  return [...Object.entries(s.what || {}).flatMap(([how, names]) => some(how, names)), !table && key === 'later' ? T('board.lag_later', { first: name }) : T(`op.next.${key}`, { name, ok: T('file.mine') }),
+    ...some('pools', s.pools), ...some('start_none', s.none), ...(key === 'restart' ? opAuto() : [])].join(' ');
 }
-/** … and it sends to the forum */
-const nextForum = (s) => ['ask', 'new'].includes(s.do) || (s.none || []).length > 0;
+/** … and where that is done: the forum, Unraid's own page */
+function nextAct(s) {
+  const to = [...(['ask', 'new', 'unknown'].includes(s.do) || (s.none || []).length ? [forumButton()] : []), ...(['absent', 'swapped', 'wanted', 'main'].includes(s.do) ? [linkButton(T('board.main'), '/Main')] : []), ...(s.do === 'examine' ? [examButton('small')] : [])];
+  const row = to.length ? el('div', 'hc-act') : null;
+  if (row) row.append(...to);
+  return row;
+}
 /** How an operation ended and what comes next, above everything else. brief: in the consulting hours, without what only the operating table can do */
 function opResult(o, brief = false) {
   const p = { name: opPlace(o) };
@@ -2267,13 +2284,14 @@ function opResult(o, brief = false) {
   const say = (...keys) => keys.forEach((k) => box.appendChild(el('p', '', T(`op.${k}`, { examine: T('exam.now'), ...p }))));
   const forum = () => box.appendChild(el('div', 'hc-act')).appendChild(forumButton());
   if (o.holds) {
-    const steps = list((o.steps || []).map((x) => { const li = el('li', '', nextText(x)); if (x.do === 'examine' || nextForum(x)) li.appendChild(el('div', 'hc-act')).appendChild(x.do === 'examine' ? examButton('small') : forumButton()); return li; }), true);
+    const steps = list((o.steps || []).map((x) => { const li = el('li', '', nextText(x)); const row = nextAct(x); if (row) li.appendChild(row); return li; }), true);
     box.append(el('h4', '', T('op.next_title')), steps);
     if (o.tail) say('tail');
   } else if (!table && opBad(o)) { say('bad_runs'); box.appendChild(el('div', 'hc-act')).appendChild(examButton('small')); }
   else if (o.phase === 'astray') { say('astray', 'astray_do'); forum(); }
   else if (o.broken) say(o.phase === 'undoing' ? 'broken_undo' : 'broken');
   else if (opBad(o)) { say(o.phase); forum(); }
+  else if (o.first) box.appendChild(el('p', '', T('op.undone_later', { first: placeName(opDisks().find((d) => d.name === o.first) || { name: o.first }) })));
   else { opAuto().forEach((x) => box.appendChild(el('p', '', x))); say('undone_reboot'); }
   if (brief) return box;
   const files = Array.isArray(o.files) ? o.files : [];
@@ -2314,6 +2332,7 @@ function opUndo(o) {
 }
 
 function tablePage() {
+  if (opSilent()) return [el('div', 'callout warn', T('op.silent')), opAbout()];
   const out = [];
   const urgent = table ? [] : emergencies().filter((x) => !/^table_/.test(x.c.sit));          // (those stand here in full)
   if (urgent.length) {
@@ -2332,6 +2351,7 @@ function tablePage() {
   return out;
 }
 function tableBubble() {
+  if (opSilent()) return T('bubble.table_silent');
   const back = opTop().find((o) => o.holds);
   if (opWorks()) return T(!opJob() || opJob().do === 'look' ? 'bubble.table_looks' : 'bubble.table_works');
   if (table && !table.stopped) return T('bubble.table_wait');
@@ -2439,7 +2459,7 @@ Office.desk({
     if (m || one) Office.subroute(m ? '' : 'smart');
     load(false).then(open);
   },
-  unmount() { view = null; clearTimeout(again); clearTimeout(tableAgain); },
+  unmount() { view = null; clearTimeout(again); clearTimeout(tableAgain); clearTimeout(tableQuiet); },
   // asked of the agent, not of the kept file: only he knows the record, the self-tests and what runs, and he answers at once
   poll() { load(!table); },
   agentChanged() {

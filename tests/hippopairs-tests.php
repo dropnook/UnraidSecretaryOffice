@@ -20,7 +20,7 @@ const HIPPO_PAIRS = [
     'end'       => ['yes', true, true],                 // only a GPT's second copy is broken: every kernel goes by the first
     'mark'      => ['no', false, false],                // the table is good, and the file system's mark is gone
     'head'      => ['no', false, false],                // … the whole key area
-    'slots'     => ['no', false, false],                // … only the keys in it: its beginning is whole, and it opens with no password
+    'slots'     => ['no', false, false],                // … only the keys in it, and the last examination found that: its beginning is whole, and it opens with no password
     'formatted' => ['no', false, false, 'format'],      // … and another file system stands there
     'unread'    => ['no', false, false, 'format'],      // it doesn't answer
     'never'     => ['named', true, false, 'yes'],       // he never examined it (a pool's: it may well be one without a table, and nothing is ever written to it)
@@ -64,6 +64,9 @@ final class HippoPairs
             }
             $keys($o);
         });
+        $this->start();
+        hippoAdviceRuns($o);                                            // … and what he says of them while it runs goes onto the flash
+        $o->stop();
         hippoFileChange(function (array $f): array {                    // the examination was a while ago
             array_walk_recursive($f['disks'], function (&$x, string|int $k): void { $x = in_array($k, ['t', 'seen', 'last'], true) && is_int($x) ? $x - 600 : $x; });
             $f['at'] -= 600;
@@ -210,12 +213,12 @@ function hippoPairWrong(array $pair, array $places, bool $runs): array
         return $wrong;
     }
     $yes = !array_diff($start, ['yes', 'named', 'format']);
-    $if = !array_diff($start, ['yes', 'named', 'wanted']) && in_array('wanted', $start, true);
+    $if = !array_diff($start, ['yes', 'named', 'format', 'wanted']) && in_array('wanted', $start, true);
     $yes ? $must('yes', 'no yes') : $never('yes', 'a yes');
     $if ? $must('if', 'no word of what Unraid does then') : $never('if', '«start it» after all');
     ($yes || $if) && !in_array('named', $start, true) && $never('no', 'a no');
     ($yes || $if) && in_array('named', $start, true) && $must('named', 'not a word of the disk he never examined');
-    $yes && in_array('format', $start, true) && $must('format', 'no word of «Format»');
+    ($yes || $if) && in_array('format', $start, true) && $must('format', 'no word of «Format»');
     return $wrong;
 }
 
@@ -261,7 +264,14 @@ function testHippoPairs(): void
                         $make = fn (array $some): array => array_map(fn (string $name) => hippoPairMake($o, $name, $pair[$name], $runs), array_keys(array_intersect($pair, $some)));
                         $make(HIPPO_PAIRS_FIRST);
                         $first && $runs && $s->start();
-                        $make(array_diff($all, HIPPO_PAIRS_FIRST, $runs ? HIPPO_PAIRS_LAST : []));
+                        if ($one === 'slots' && !$runs) {                // only an examination finds that: it was there before the array was stopped
+                            $make(['slots']);
+                            $s->start();
+                            $o->b->exam();
+                            hippoAdviceRuns($o);
+                            $o->stop();
+                        }
+                        $make(array_diff($all, HIPPO_PAIRS_FIRST, $runs ? HIPPO_PAIRS_LAST : ['slots']));
                         $at = "$how: disk1 $one, tank $two";
                         if ($runs) {
                             $o->b->ini($o->ini);

@@ -192,6 +192,38 @@ function hippoOpCant(?array $e, string $name, ?array $d, array $paths): ?string
     };
 }
 
+/**
+ * What Unraid would change as soon as the array starts, place by place, by its own files: [{name, place, how}], [] — nothing. Every place is asked, an empty one too: Unraid may be waiting for a disk there (idSb: the serial it expects).
+ *   absent, swapped  that disk isn't there, or another one is · empties  it takes this disk for a new one, and a parity disk works · emulated  the disk is out of service, and parity stands in for it · rebuilds  it goes on building it anew
+ *   main     whatever else it says of a place, and every word not known here: Unraid's own page has to be read · a parity disk out of service changes nothing
+ * mdState says nothing of pools, so their places are asked here alone
+ */
+function hippoOpPlaces(array $paths, array $record): array
+{
+    $out = [];
+    foreach (readCfg((string) $paths['disks_ini'], true) as $section => $d) {
+        $place = ['Parity' => 'parity', 'Data' => 'data', 'Cache' => 'pool'][$d['type'] ?? ''] ?? null;
+        $name = (string) ($d['name'] ?? $section);
+        [$id, $due, $is] = [(string) ($d['id'] ?? ''), (string) ($d['idSb'] ?? ''), (string) ($d['status'] ?? '')];
+        $how = $place === null ? null : match (true) {
+            $id === '' => match (true) {
+                $is === 'DISK_NP_DSBL' && $place !== 'pool' => $place === 'data' ? 'emulated' : null,
+                $due !== '' || $is === 'DISK_NP_MISSING' => 'absent',
+                default => in_array($is, ['DISK_NP', ''], true) ? null : 'main',
+            },
+            $due !== '' && $id !== $due => 'swapped',
+            $is === 'DISK_OK' => null,
+            $place === 'pool' => 'main',
+            $is === 'DISK_DSBL' => $place === 'data' ? 'emulated' : null,
+            in_array($is, ['DISK_INVALID', 'DISK_DSBL_NEW'], true) => ($record[diskstateId($d)]['name'] ?? $name) === $name ? 'rebuilds' : 'swapped',
+            $is === 'DISK_NEW' && $place === 'data' && hippoOpParity($paths) => 'empties',
+            default => 'main',
+        };
+        $how === null || $out[] = ['name' => $name, 'place' => $place, 'how' => $how];
+    }
+    return $out;
+}
+
 /** hippoFileDisks(), and a serial that a disk without a place says too is no disk's: nobody knows then which of them a name of /dev/disk/by-id leads to */
 function hippoOpDisks(array $paths): array
 {
@@ -312,7 +344,7 @@ function hippoOpNumbers(int $rdev): string
  * The disk itself, read (both its ends, and where its data must begin): {state, seen, now, leads, no}. Null: it didn't answer as it should. $wrong: Unraid calls it the wrong one for its place, though it is the very disk.
  *   state  ok: the good table · gone: none · front, end: only that one of a GPT's two copies is broken, the other is the good one · other: another table, whole
  *   seen   what both ends look like: the click and the job must mean the same · now: what the table of today says, in sfdisk's words · parts: how many partitions it has
- *   leads  where a table of today's that isn't the good one leads (hippoProof()) · no: what stands there speaks against it (hippoProofNo())
+ *   leads  where a table of today's that isn't the good one leads (hippoProof()) · no: what stands there speaks against it (hippoProofNo()) · proof: all of it
  */
 function hippoOpRead(array $e, array $k, bool $wrong = false): ?array
 {
@@ -335,7 +367,7 @@ function hippoOpRead(array $e, array $k, bool $wrong = false): ?array
         return null;
     }
     [$exit, $words] = hippoAsk('table', $k['dev']);
-    return ['state' => $state, 'seen' => hash('sha256', $start . $end), 'now' => $exit === 0 ? substr(trim($words), 0, 4096) : '', 'parts' => count($t['parts'] ?? []), 'leads' => $proof['leads'],
+    return ['state' => $state, 'seen' => hash('sha256', $start . $end), 'now' => $exit === 0 ? substr(trim($words), 0, 4096) : '', 'parts' => count($t['parts'] ?? []), 'leads' => $proof['leads'], 'proof' => $proof,
             'no' => hippoProofNo($proof, $wrong || $t !== null && ($e['refused'] ?? null) === $t['key']), 'start' => $start, 'end' => $end];
 }
 
@@ -487,14 +519,14 @@ function hippoOpNow(string $name, array $paths): array
     return [$d === null ? null : hippoOpRecord()[diskstateId($d)] ?? null, $d, readCfg((string) $paths['var_ini']), $d === null ? null : hippoKernel(basename((string) $d['device']), (string) ($paths['block'] ?? '/sys/class/block'))];
 }
 
-/** The disk file as the flash has it: with the array stopped there is no other. `ill`: something else is wrong with this disk, `hurt`: its table was gone, since when (hippoFlashIll()) */
+/** The disk file as the flash has it: with the array stopped there is no other. `ill`: something else is wrong with this disk, `hurt`: its table was gone, since when, `keys`: what is known of its key area (hippoFlashIll()) */
 function hippoOpRecord(): array
 {
     $f = readJson(hippoFlashFile());
     $ill = is_array($f['ill'] ?? null) ? $f['ill'] : [];
     $hurt = array_filter(array_map(fn ($x): ?int => is_int($x['t'] ?? null) ? $x['t'] : null, is_array($f['hurt'] ?? null) ? $f['hurt'] : []));
     $disks = hippoFileShape($f['disks'] ?? null);
-    return array_combine(array_keys($disks), array_map(fn (array $e, int|string $id): array => (in_array((string) $id, $ill, true) ? ['ill' => true] : []) + (isset($hurt[$id]) ? ['hurt' => $hurt[$id]] : []) + $e, $disks, array_keys($disks)));
+    return array_combine(array_keys($disks), array_map(fn (array $e, int|string $id): array => (in_array((string) $id, $ill, true) ? ['ill' => true] : []) + (isset($hurt[$id]) ? ['hurt' => $hurt[$id]] : []) + (is_string($f['keys'][$id] ?? null) ? ['keys' => $f['keys'][$id]] : []) + $e, $disks, array_keys($disks)));
 }
 
 /** Everything that speaks against it, asked in the order of what it costs; the disk itself last: one he wouldn't operate on, too, where nothing speaks against reading it (HIPPO_OP_READ). [why not|null, hippoOpRead()|null] */
@@ -550,7 +582,8 @@ function hippoOpLook(array $paths, ?string $one = null, bool $own = false): arra
             logLine("Dr. Hippocrash: $name could not be looked at - " . get_class($e) . ' in ' . basename($e->getFile()) . ':' . $e->getLine());         // … and the others are looked at all the same
             [$no, $r] = ['unread', null];
         }
-        $seen[diskstateId($d)] = ['name' => (string) $name, 'at' => time(), 'wrong' => ($d['status'] ?? '') === 'DISK_WRONG', 'own' => $own, 'no' => $no ?? ($r['state'] === 'ok' ? null : $r['no'])] + ($r === null ? ['state' => null] : ['state' => $r['state'], 'seen' => $r['seen'], 'now' => $r['now'], 'parts' => $r['parts'], 'leads' => $r['leads'], 'old' => $r['state'] === 'ok' && !hippoOpKnows((string) $name, $paths)]);
+        $seen[diskstateId($d)] = ['name' => (string) $name, 'at' => time(), 'wrong' => ($d['status'] ?? '') === 'DISK_WRONG', 'own' => $own, 'no' => $no ?? ($r['state'] === 'ok' ? null : $r['no'])] + ($r === null ? ['state' => null] : ['state' => $r['state'], 'seen' => $r['seen'], 'now' => $r['now'], 'parts' => $r['parts'], 'leads' => $r['leads'],
+            'less' => in_array($r['state'], ['ok', 'end'], true) || $r['leads'] === 'same' ? hippoProofLess($record[diskstateId($d)], $r['proof'], max((int) $d['mates'], (int) ($record[diskstateId($d)]['mates'] ?? 1)) < 2) : null, 'old' => $r['state'] === 'ok' && !hippoOpKnows((string) $name, $paths)]);
         if ($no === 'array') {
             $shut = 'array';                // somebody started it meanwhile: no further disk is asked
             break;
@@ -892,7 +925,7 @@ function hippoOpStart(array $args): void
 
 /**
  * What the page shows while the array is stopped: {time, array: Unraid's word, stopped: for sure, long: it starts or stops for unusually long, and no operation is open that says more, auto: Unraid starts the array by itself after a restart, disks: each with a place but parity: {name, place, mates, id, size, label, fs,
- * luks, text, sector: from the record, state: hippoOpStands(), todo: hippoWay(), cant: why he wouldn't, copy: only a GPT's second copy is missing, and he can complete it, sheet: has the sheet blocks for it, look: hippoOpLook()'s|null, start, end: bytes that would be written},
+ * luks, text, sector: from the record, state: hippoOpStands() — or mark: the table is good, and something else is missing (hippoProofLess(), keys) —, hurt: something was wrong with it before he looked, todo: hippoWay(), cant: why he wouldn't, copy: only a GPT's second copy is missing, and he can complete it, sheet: has the sheet blocks for it, look: hippoOpLook()'s|null, start, end: bytes that would be written},
  * away: ill ones that have no place now or aren't there: {name, id}, begin: hippoMayStart(), at: the last look, job: step.json|null, said: how the last job ended, ops: hippoOpPublic(), saves: hippoOpLeft()}
  */
 function hippoOpState(array $paths): array
@@ -918,17 +951,25 @@ function hippoOpState(array $paths): array
         $stands = $stands === 'unknown' && !empty($e['hurt']) && hippoOpLast($id, $e['hurt']) === null ? 'gone' : $stands;
         $of = $e === null ? null : hippoSheetOf($e, (string) $name, $d);
         $sheet = $of !== null && $of['table'] !== [] && $of['beside'] !== 'unread';
-        $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'mates' => max((int) $d['mates'], (int) ($e['mates'] ?? 1)), 'state' => $stands, 'todo' => $no === 'array' ? null : hippoWay($stands, $cant, $sheet), 'cant' => $cant,
+        // the good table alone doesn't make a disk well: what it leads to has to be there, and the key area no look can judge was whole at the last examination
+        $keys = in_array($e['keys'] ?? 'kept', ['gone', 'lost', 'other'], true);
+        $less = in_array($stands, ['ok', 'lag', 'alike'], true) ? $seen['less'] ?? ($keys ? 'keys' : null) : null;
+        [$stands, $cant] = $less === null ? [$stands, $cant] : ['mark', $less];
+        $head = in_array($e['keys'] ?? null, ['gone', 'kept'], true);
+        $todo = $no === 'array' ? null : ($less === null ? hippoWay($stands, $cant, $sheet, $head) : hippoWay('gone', $less, $head || $less === 'bare' && $of['marks'] !== [] && $of['beside'] !== 'unread', $head));
+        $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'mates' => max((int) $d['mates'], (int) ($e['mates'] ?? 1)), 'state' => $stands, 'todo' => $todo, 'cant' => $cant, 'hurt' => !empty($e['hurt']) && hippoOpLast($id, $e['hurt']) === null || $keys,
                     'copy' => $cant === null && ($seen['state'] ?? null) === 'end', 'sheet' => $sheet, 'id' => $id, 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'label' => $e['table']['label'] ?? null, 'fs' => (string) ($e['fs'] ?? ''), 'luks' => !empty($e['luks']), 'text' => (string) ($e['table']['text'] ?? ''),
                     'sector' => $e['sector'] ?? null, 'look' => $seen, 'start' => $raw === null ? null : strlen($raw[0]), 'end' => $raw === null ? null : strlen($raw[1])];
     }
     $fresh = $runs || $step && time() - (int) ($step['at'] ?? 0) < 10;           // just begun: it has no lock yet
     $stopped = hippoOpStopped($var, $paths);
     $away = hippoOpAway($record, (array) ($look['disks'] ?? []), array_column($disks, 'id'));
-    $now = fn (array $begin): array => array_map(fn (array $d): array => ['state' => $d['state'], 'seen' => (int) ($look['at'] ?? 0), 'steps' => [$begin]], array_column($disks, null, 'id'));
+    $places = hippoOpPlaces($paths, $record);
+    $first = hippoRestartStops($disks, $places);
+    $now = fn (array $begin): array => array_map(fn (array $d): array => ['state' => $d['state'], 'seen' => (int) ($look['at'] ?? 0), 'steps' => [$begin], 'first' => array_values(array_diff($first, [$d['name']]))[0] ?? null], array_column($disks, null, 'id'));
     $bad = array_values(array_filter(hippoOpPublic($paths, $var, $runs, $now(['do' => 'look'])), fn (array $o): bool => $o['last'] && hippoOpBad($o) && !$o['over']))[0] ?? null;
     // a step that is left over: that job was ended in the middle, or never began. Only a look tells
-    $begin = hippoMayStart($disks, $away, is_int($look['at'] ?? null), $bad, $fresh || !$stopped && $bad === null ? 'wait' : ($step ? 'look' : null));
+    $begin = hippoMayStart($disks, $away, $places, (string) ($var['mdState'] ?? ''), is_int($look['at'] ?? null), $bad, $fresh || !$stopped && $bad === null ? 'wait' : ($step ? 'look' : null), (string) ($step['name'] ?? ''));
     $moves = hippoOpKept('moves');
     return ['v' => 1, 'time' => time(), 'array' => (string) ($var['fsState'] ?? ''), 'stopped' => $stopped, 'long' => !$stopped && !$fresh && $bad === null && is_int($moves['at'] ?? null) && time() - $moves['at'] >= HIPPO_OP_LONG, 'auto' => ($var['startArray'] ?? '') !== 'no', 'disks' => $disks, 'away' => $away, 'begin' => $begin, 'at' => $look['at'] ?? null,
             'job' => $fresh ? $step ?: ['do' => '', 'step' => 'begin', 'name' => '', 'at' => time()] : null, 'said' => is_array($look['said'] ?? null) ? $look['said'] : null,
@@ -958,7 +999,7 @@ function hippoOpAway(array $record, array $seen, array $here): array
 
 /**
  * The log as a page shows it, newest first: each as hippoOpIs() has it, with `undo`: null — it can be taken back — or why not; broken: it was broken off in the middle (the power, a crash), and nobody looked since. What was still to
- * be done is asked anew, for it may be done: reboot, told — does the kernel still work with the partitions from before · parity — no check went through since. `steps`: what comes next ($now: serial => {state, steps}); [] as soon as it isn't
+ * be done is asked anew, for it may be done: reboot, told — does the kernel still work with the partitions from before · parity — no check went through since. `steps`: what comes next ($now: serial => {state, seen, steps, first: the disk that speaks against restarting the server}); [] as soon as it isn't
  * the last one on its disk, or the disk is ill (again): then the disk's own board speaks, and an operation from before says nothing any more. over: one that went wrong, and a look since has said how the disk is
  */
 function hippoOpPublic(array $paths, array $var, bool $runs, array $now = []): array
@@ -969,7 +1010,7 @@ function hippoOpPublic(array $paths, array $var, bool $runs, array $now = []): a
         $at[diskstateId($d)] = [(string) $name, basename((string) $d['device'])];
     }
     $knows = fn (array $o): ?bool => isset($at[$o['id']]) ? hippoOpKnows($at[$o['id']][0], $paths) : null;             // null: the disk isn't there
-    $ill = array_intersect(array_column($now, 'state'), ['gone', 'changed']) !== [];
+    $ill = array_intersect(array_column($now, 'state'), ['gone', 'changed', 'mark']) !== [];
     return array_map(function (array $o) use ($ops, $at, $knows, $paths, $var, $runs, $now, $ill): array {
         $phase = hippoOpIs($o);
         $last = array_values(array_filter($ops, fn (array $x): bool => $x['id'] === $o['id'] && $x['phase'] !== 'stop'))[0]['op'] ?? null;
@@ -980,8 +1021,8 @@ function hippoOpPublic(array $paths, array $var, bool $runs, array $now = []): a
         $parity = !empty($o['parity']) && !hippoOpChecked($var, $o['at']);
         // the array was started since and is stopped again, or the disk was examined since: no news any more; and its parity check can wait while another disk is ill
         $past = (hippoOpStopped($var, $paths) ? $o['start'] !== hippoWhyStart($var) : ($d['seen'] ?? 0) > $o['at']) && (!$parity || $ill);
-        $steps = !$holds || in_array('wait', array_column($d['steps'], 'do'), true) ? [] : [...array_filter($d['steps'], fn (array $s): bool => $s['do'] === 'restart' || !$past && (!in_array($s['do'], ['files', 'examine'], true) || ($d['seen'] ?? 0) < $o['at'])), ...($parity && !$past ? [['do' => 'parity']] : [])];
-        return ['phase' => $phase === 'reboot' && $knows($o) !== false ? 'ok' : $phase, 'told' => ($o['told'] ?? null) !== false || $knows($o) !== true, 'parity' => $parity, 'last' => $last === $o['op'], 'holds' => $holds, 'over' => ($d['seen'] ?? 0) > hippoOpBegan($o) && ($broken || !hippoOpStopped($var, $paths) || in_array($d['state'], ['ok', 'lag', 'mark'], true)), 'steps' => $steps, 'tail' => $steps !== [] && !empty($o['tail'])]
+        $steps = !$holds || in_array('wait', array_column($d['steps'], 'do'), true) ? [] : [...array_filter($d['steps'], fn (array $s): bool => in_array($s['do'], ['restart', 'later'], true) || !$past && (!in_array($s['do'], ['files', 'examine'], true) || ($d['seen'] ?? 0) < $o['at'])), ...($parity && !$past ? [['do' => 'parity']] : [])];
+        return ['phase' => $phase === 'reboot' && $knows($o) !== false ? 'ok' : $phase, 'told' => ($o['told'] ?? null) !== false || $knows($o) !== true, 'parity' => $parity, 'first' => $d['first'] ?? null, 'last' => $last === $o['op'], 'holds' => $holds, 'over' => ($d['seen'] ?? 0) > hippoOpBegan($o) && ($broken || !hippoOpStopped($var, $paths) || in_array($d['state'], ['ok', 'lag', 'mark'], true)), 'steps' => $steps, 'tail' => $steps !== [] && !empty($o['tail'])]
             + array_intersect_key($o, array_flip(['op', 'at', 'end', 'name', 'id', 'size', 'label', 'stood', 'no', 'undone'])) + [
             'files' => array_column([...array_values($o['saves']), ...($o['back'] ?? null) === $o['saves'] ? [] : array_values((array) ($o['back'] ?? []))], 'file'), 'broken' => $broken,
             'undo' => hippoOpStopped($var, $paths) ? hippoOpFast($o, $ops, $var, isset($at[$o['id']]) ? hippoKernel($at[$o['id']][1], (string) ($paths['block'] ?? '/sys/class/block')) : null, $paths) : 'started'];
@@ -1055,14 +1096,15 @@ function hippoOpLeft(array $paths): array
 
 /**
  * For his page: the last operations, the backups none of them tells of, the ill disks without a place, and whether Unraid starts the array by itself after a restart. $now: hippoFileNow(). What comes after an operation: a few files opened — of
- * a disk that is mounted; one that isn't has a board of its own —, then an examination. Where the server still works with other partitions it is started anew first, and nothing else
+ * a disk that is mounted; one that isn't has a board of its own —, then an examination. Where the server still works with other partitions it is started anew first, and nothing else — or not yet, and the disk is named that comes before (hippoRestartRuns())
  */
 function hippoOpPage(array $paths, array $now): array
 {
     $var = readCfg((string) $paths['var_ini']);
     $of = [];
-    foreach ($now as $x) {
-        $of[diskstateId($x['d'])] = ['state' => $x['state'], 'seen' => (int) ($x['e']['seen'] ?? 0), 'steps' => $x['state'] === 'lag' ? [['do' => 'restart']] : [...($x['run'] ? [['do' => 'files']] : []), ['do' => 'examine']]];
+    $first = hippoRestartRuns($now);
+    foreach ($now as $name => $x) {
+        $of[diskstateId($x['d'])] = ['state' => $x['state'], 'seen' => (int) ($x['e']['seen'] ?? 0), 'first' => array_values(array_diff($first, [(string) $name]))[0] ?? null, 'steps' => $x['state'] === 'lag' ? [$first === [] ? ['do' => 'restart'] : ['do' => 'later', 'name' => $first[0]]] : [...($x['run'] ? [['do' => 'files']] : []), ['do' => 'examine']]];
     }
     return ['auto' => ($var['startArray'] ?? '') !== 'no', 'ops' => is_file(hippoOpLog()) ? hippoOpPublic($paths, $var, hippoOpRuns(), $of) : [], 'saves' => hippoOpLeft($paths), 'away' => hippoOpAway(hippoOpRecord(), [], array_map('strval', array_keys($of)))];
 }

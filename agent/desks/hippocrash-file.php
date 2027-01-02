@@ -651,12 +651,12 @@ function hippoFileKeep(array $file, bool $flash = true): void
     $slim && hippoFlashKeep(['disks' => $slim]);
 }
 
-/** The copy on the flash with what is new in it ($new: disks, ill, hurt), written only when that changed anything */
+/** The copy on the flash with what is new in it ($new: disks, ill, hurt, keys), written only when that changed anything */
 function hippoFlashKeep(array $new): void
 {
     $was = (string) @file_get_contents(hippoFlashFile());
     $old = json_decode($was, true);
-    $json = jsonEncode(['v' => 1] + $new + array_intersect_key(is_array($old) ? $old : [], ['disks' => 1, 'ill' => 1, 'hurt' => 1]));
+    $json = jsonEncode(['v' => 1] + $new + array_intersect_key(is_array($old) ? $old : [], ['disks' => 1, 'ill' => 1, 'hurt' => 1, 'keys' => 1]));
     if ($was === $json || !is_dir(dirname(hippoFlashFile()))) {
         return;
     }
@@ -670,7 +670,7 @@ function hippoFlashKeep(array $new): void
 /**
  * With which disks something else is wrong than their table or mark (hippoExamIll(): read errors counted before, places that can't be read, a pool in trouble), by their serials — for the time the array is stopped: what he
  * remembers lies in the data folder, and then the operating table would know nothing of it (hippoOpCant()). `hurt`: whose table is gone: serial => {t: when he saw it last, run: hippoRun()} — one of them that loses its place or is unplugged
- * stays named (hippoOpAway()), until the array was started without it. No record on the flash: nobody is operated on, and nothing is kept. $now: hippoFileNow()
+ * stays named (hippoOpAway()), until the array was started without it. `keys`: whose key area is damaged, and how (hippoFileNow()'s `head`) — a look at the stopped disk can't tell when only the keys in it are —, or that a good one is kept. No record on the flash: nobody is operated on, and nothing is kept. $now: hippoFileNow()
  */
 function hippoFlashIll(array $disks, array $ill, array $now): void
 {
@@ -688,8 +688,10 @@ function hippoFlashIll(array $disks, array $ill, array $now): void
         $hurt[$id] = $was[$id] ?? ['t' => time(), 'run' => $run];
     }
     ksort($hurt, SORT_STRING);
-    if (($f['ill'] ?? []) !== $ids || ($f['hurt'] ?? []) !== $hurt) {
-        hippoFlashKeep(['ill' => $ids, 'hurt' => $hurt ?: new stdClass()]);
+    $keys = array_filter(array_combine(array_keys($here), array_map(fn (array $x): ?string => !in_array($x['head'], [null, 'half'], true) ? $x['head'] : (!empty($x['e']['head']) ? 'kept' : null), $now)) ?: []);
+    ksort($keys, SORT_STRING);
+    if (($f['ill'] ?? []) !== $ids || ($f['hurt'] ?? []) !== $hurt || ($f['keys'] ?? []) !== $keys) {
+        hippoFlashKeep(['ill' => $ids, 'hurt' => $hurt ?: new stdClass(), 'keys' => $keys ?: new stdClass()]);
     }
 }
 
