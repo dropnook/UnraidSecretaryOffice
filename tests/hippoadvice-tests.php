@@ -142,8 +142,11 @@ const HIPPO_START = [
     ],
 ];
 
-/** The page's code under node: [state => [place => the keys of everything that stands there]] */
-function hippoAdvicePage(string $tmp, array $states): array
+/**
+ * The page's code under node: [state => [place => the keys of everything that stands there]]. $lang: its sentences besides, as a reader sees them: [state => [place => [key => sentence]]].
+ * `silent`, with the array stopped: the same page after the night shift hasn't answered for a while
+ */
+function hippoAdvicePage(string $tmp, array $states, string $lang = ''): array
 {
     file_put_contents("$tmp/states.json", json_encode($states));
     file_put_contents("$tmp/page.js", <<<'JS'
@@ -161,14 +164,21 @@ class Node {
   setAttribute(k, v) { (this.attrs ||= {})[k] = v; } addEventListener() {} before() {} after() {} remove() {} focus() {} querySelector() { return null; } querySelectorAll() { return []; } closest() { return null; } contains() { return false; } matches() { return false; }
 }
 const el = (tag, cls, text) => new Node(tag, cls, text);
-const key = (at) => (k, p) => `‹${at}${k}›${p ? Object.values(p).filter((x) => typeof x === 'string').join(' ') : ''}`;
 const words = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+const read = process.argv[5] === '1';
+const bare = (x) => String(x).replace(/‹[\w.]+›⟪?|⟫/g, '');
+const fill = (k, p) => { const t = words[k.replace(/^hippocrash\./, '')]; return bare((typeof t === 'object' && t ? (p && p.n === 1 ? t.one : t.other) : t || '').replace(/\{(\w+)\}/g, (m, x) => (p && p[x] !== undefined ? p[x] : m))); };
+const key = (at) => (k, p) => (read ? `‹${at}${k}›⟪${fill(k, p)}⟫` : `‹${at}${k}›${p ? Object.values(p).filter((x) => typeof x === 'string').join(' ') : ''}`);
 globalThis.document = { activeElement: null, createElementNS: (ns, tag) => el(tag), createElement: (tag) => el(tag), getElementById: () => el('div') };
 globalThis.location = { reload() {} };
 globalThis.window = globalThis;
 globalThis.getSelection = () => '';
 const realTimeout = setTimeout;
-globalThis.setTimeout = () => 0;
+let later = [];
+globalThis.setTimeout = (f) => { later.push(f); return later.length; };
+let skip = 0;
+const realNow = Date.now;
+Date.now = () => realNow() + skip;
 let desk = null, parts = [], answer = null, stopped = false;
 const some = (l) => (l || []).join(', ');
 const own = {
@@ -181,7 +191,7 @@ const own = {
 };
 globalThis.Office = new Proxy(own, { get: (t, k) => (k in t ? t[k] : () => el('div')) });
 (0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
-const keys = (x) => [...new Set([...String(typeof x === 'string' ? x : x ? x.textContent : '').matchAll(/‹([\w.]+)›/g)].map((m) => m[1].replace(/^office\.hippocrash\./, '')))].sort();
+const keys = (x) => read ? Object.fromEntries([...String(typeof x === 'string' ? x : x ? x.textContent : '').matchAll(/‹([\w.]+)›⟪([^⟫]*)⟫/g)].map((m) => [m[1].replace(/^office\.hippocrash\./, ''), m[2]])) : [...new Set([...String(typeof x === 'string' ? x : x ? x.textContent : '').matchAll(/‹([\w.]+)›/g)].map((m) => m[1].replace(/^office\.hippocrash\./, '')))].sort();
 const walk = (x, f) => { if (x && x.children) { f(x); x.children.forEach((c) => walk(c, f)); } };
 const closed = (x) => x.attrs && x.attrs['aria-expanded'] === 'false';
 /** A section with every row and card of it open */
@@ -197,14 +207,23 @@ const open = (id) => {
   const states = JSON.parse(fs.readFileSync(process.argv[4], 'utf8'));
   for (const [name, state] of Object.entries(states)) {
     stopped = !!state.stopped;
+    own.agent.running = !stopped;
     answer = { ok: true, state, age: 0 };
-    const show = async (page) => { const root = el('div'); desk.mount(root, page); await null; await new Promise((r) => realTimeout(r, 0)); const k = keys(root); return [k, () => desk.unmount()]; };
-    const [table, off] = await show('table');
-    off();
+    const show = async (page) => { const root = el('div'); desk.mount(root, page); await null; await new Promise((r) => realTimeout(r, 0)); const k = keys(root); return [k, () => desk.unmount(), root]; };
+    later = [];
+    const [table, off, root] = await show('table');
     out[name] = { table };
-    if (stopped) { stopped = false; answer = { ok: false }; await show('').then((x) => x[1]()); continue; }
+    if (stopped && read) {          // … and nobody answers any more: every timer of the page goes off, twice, and the clock is 16 seconds on
+      answer = { ok: false };
+      for (let i = 0; i < 2; i++) { skip += 8000; const run = later; later = []; run.forEach((f) => f()); await new Promise((r) => realTimeout(r, 0)); }
+      out[name].silent = keys(root);
+      out[name].buttons = [];
+      walk(root, (x) => { if (x.tag === 'button' && !x.disabled) out[name].buttons.push(x.textContent); });
+    }
+    off();
+    if (stopped) { stopped = false; own.agent.running = true; answer = { ok: false }; await show('').then((x) => x[1]()); continue; }
     const [consult, off2] = await show('');
-    out[name] = { reception: keys((await desk.reception()).bubble), consult: [...new Set([...consult, ...keys(open('patients'))])], record: keys(open('file')), table };
+    out[name] = { reception: keys((await desk.reception()).bubble), consult: read ? { ...consult, ...keys(open('patients')) } : [...new Set([...consult, ...keys(open('patients'))])], record: keys(open('file')), table };
     let turn = null;
     const button = (k) => { turn = null; walk(parts.find((x) => x.id === 'file').section(), (x) => { if (x.tag === 'button' && x.textContent.includes(`‹${k}›`)) turn = x; }); return turn; };
     if (button('sheet.show')) { turn.onclick(); out[name].sheet = keys(open('file')); button('sheet.back').onclick(); }
@@ -213,7 +232,7 @@ const open = (id) => {
   console.log(JSON.stringify(out));
 })();
 JS);
-    exec('cd ' . escapeshellarg($tmp) . ' && ' . escapeshellarg(testsNode()) . ' page.js ' . implode(' ', array_map('escapeshellarg', [OFFICE_DIR . '/public/desks/hippocrash/desk.js', OFFICE_DIR . '/public/desks/hippocrash/lang/en.json', "$tmp/states.json"])) . ' 2>&1', $said);
+    exec('cd ' . escapeshellarg($tmp) . ' && ' . escapeshellarg(testsNode()) . ' page.js ' . implode(' ', array_map('escapeshellarg', [OFFICE_DIR . '/public/desks/hippocrash/desk.js', OFFICE_DIR . '/public/desks/hippocrash/lang/' . ($lang ?: 'en') . '.json', "$tmp/states.json", $lang === '' ? '0' : '1'])) . ' 2>&1', $said);
     return json_decode(implode("\n", $said), true) ?? ['it said' => [implode("\n", array_slice($said, 0, 12))]];
 }
 
@@ -299,9 +318,9 @@ function testHippoMayStart(): void
 }
 
 /** The bench's server as it stands, running: what his page gets from the agent */
-function hippoAdviceRuns(HippoOpBench $o): array
+function hippoAdviceRuns(HippoOpBench $o, array $var = []): array
 {
-    $o->b->lab->look($o->ini, time(), watchDisksPool('ok'));
+    $o->b->lab->look($o->ini, time(), watchDisksPool('ok'), $var);
     hippoFlashIll($o->b->lab->facts['disks'], [], $o->b->lab->facts['file']);
     $state = json_decode((string) json_encode(hippoState($o->b->lab->facts, [], [])), true);
     return json_decode((string) json_encode(['looking' => false, 'mapping' => false, 'trouble' => null] + hippoPageNow($state) + $state), true);
