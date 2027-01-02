@@ -215,6 +215,7 @@ function hippoWay(string $state, ?string $cant, bool $sheet, bool $head = false)
 
 /**
  * The array is stopped: may it be started? {do, name, pools}. Whatever comes first: one answer for the whole page, for «start it» at one disk would send the user into the next one's trouble.
+ *   wait     he works right now, or has just been asked to, or the array starts or stops: whatever he knew before says nothing ($job)
  *   look     nobody has looked at the disks yet, or at this one, or since an operation was broken off (name) · missing  an ill disk has no place now, or isn't there: not without it (name)
  *   first    this one first (name): he can help, or the sheet · ask      an array disk is ill, and neither can: not before somebody knows more (name). Unraid would perhaps build it anew.
  *            own: it was laid out anew and has another file system — if that was the user, all is well, and «That was me» is asked while the array runs
@@ -223,9 +224,10 @@ function hippoWay(string $state, ?string $cant, bool $sheet, bool $head = false)
  *   start    yes: every disk of the array was looked at since it was stopped, and is well. pools: one that is ill, or that he couldn't look at, can't be mounted then, and nothing is written to it — as long as nobody presses «Format»
  *            there · none: he never examined these, and says so
  * «Start» is never what is left over: a state or a reason nobody has thought of here is `unsure` (testHippoMayStart asks all there are)
- * $rows: hippoOpState()'s disks, $away: its `away`, $bad: the operation that went wrong and nobody looked at since (hippoOpBad()): broken off — he looks first; else its disk comes first, however well it seems
+ * $rows: hippoOpState()'s disks, $away: its `away`, $bad: the operation that went wrong and nobody looked at since (hippoOpBad()): broken off — he looks first; else its disk comes first, however well it seems.
+ * $job: wait, or look — his last one was ended before it could say how the disks are
  */
-function hippoMayStart(array $rows, array $away, bool $looked, ?array $bad = null): array
+function hippoMayStart(array $rows, array $away, bool $looked, ?array $bad = null, ?string $job = null): array
 {
     $of = [];
     foreach ($rows as $r) {
@@ -237,8 +239,9 @@ function hippoMayStart(array $rows, array $away, bool $looked, ?array $bad = nul
     }
     $first = $operate ?? $sheet ?? $held;
     return match (true) {
+        $job === 'wait' => ['do' => 'wait'],
         !empty($bad['broken']) => ['do' => 'look', 'name' => $bad['name']],
-        !$looked => ['do' => 'look'],
+        !$looked || $job !== null => ['do' => 'look'],
         $away !== [] => ['do' => 'missing', 'name' => $away[0]['name']],
         $bad !== null => ['do' => 'first', 'name' => $bad['name']],
         $look !== null => ['do' => 'look', 'name' => $look],

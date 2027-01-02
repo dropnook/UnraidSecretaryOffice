@@ -1559,9 +1559,9 @@ function testHippoSheet(): void
         same('hippo sheet: a table for each, in four blocks; a mark where there is a file system, in one; a header for the encrypted one, in three', [['table', 'save', 'write', 'look'], [], ['mark'], ['fetch', 'save', 'head']],
             [array_column($sheets['tank']['table'], 0), $sheets['parity']['marks'], array_column($sheets['tank']['marks'], 0), array_column($sheets['disk1']['head'], 0)]);
         $lines = fn (string $t, int $n): array => array_slice(explode("\n", $t), 0, $n);
-        $md = ['if N=1 &&', 'PART=/dev/md${N}p1 &&', 'grep -qxF "rdevId.$N=MODEL_SERIAL-disk1" /proc/mdstat &&'];
+        $md = ['if N=1 &&', 'PART=/dev/md${N}p1 &&', '[ "$(blockdev --getsize64 $PART)" = ' . $b->entry('MODEL_SERIAL-disk1')['psize'] . ' ] &&', 'grep -qxF "rdevId.$N=MODEL_SERIAL-disk1" /proc/mdstat &&'];
         same('hippo sheet: an array disk\'s mark and header go through md, for parity to learn of it — and only when the disk with this serial is there; a pool\'s disk by its serial', [$md, $md, $md, ['if PART=/dev/disk/by-id/ata-MODEL_SERIAL-tank-part1 &&']],
-            [$lines($sheets['disk1']['marks'][0][1], 3), $lines($sheets['disk1']['head'][1][1], 3), $lines($sheets['disk1']['head'][2][1], 3), $lines($sheets['tank']['marks'][0][1], 1)]);
+            [$lines($sheets['disk1']['marks'][0][1], 4), $lines($sheets['disk1']['head'][1][1], 4), $lines($sheets['disk1']['head'][2][1], 4), $lines($sheets['tank']['marks'][0][1], 1)]);
         $all = array_map(fn (array $s): string => implode("\n", array_column($s['table'], 1)), $sheets);
         check('hippo sheet: never sfdisk that writes (it asks, and may wipe a file system\'s mark), never a letter', !preg_match('#sfdisk (?!-d \$DISK(?:;| 2>/dev/null\)))|/dev/sd|/dev/nvme|wipefs (?!-n -i -O )|mkfs#m', implode("\n", $all)));
 

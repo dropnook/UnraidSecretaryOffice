@@ -13,7 +13,7 @@ const HIPPO_SAYS = [
     'board.back_op' => 'operate', 'op.to' => 'operate', 'op.go' => 'operate', 'file.todo.operate' => 'operate', 'sheet.op' => 'operate', 'op.next.first' => 'this-first',
     'board.back' => 'sheet', 'op.by_sheet' => 'sheet', 'file.todo.sheet' => 'sheet',
     'board.ask' => 'forum', 'op.by_forum' => 'forum', 'file.todo.forum' => 'forum', 'op.next.ask' => 'forum', 'op.next.ask_own' => 'forum-unless-mine', 'op.next.new' => 'forum', 'sheet.ask' => 'forum',
-    'op.next.start' => 'start', 'op.next.start_pools' => 'start-but-never-format', 'op.next.missing' => 'no-start', 'op.next.unsure' => 'you-decide', 'op.next.start_none' => 'start-with-care', 'still_waits' => 'not-yet', 'still_unsure' => 'read-first',
+    'op.next.start' => 'start', 'op.next.start_pools' => 'start-but-never-format', 'op.next.missing' => 'no-start', 'op.next.wait' => 'no-start', 'bubble.table_works' => 'no-start', 'still_works' => 'no-start', 'op.wait_long' => 'diagnostics-then-restart', 'op.next.unsure' => 'you-decide', 'op.next.start_none' => 'start-with-care', 'still_waits' => 'not-yet', 'still_unsure' => 'read-first',
     'op.next.files' => 'open-files', 'op.next.examine' => 'examine', 'op.next.parity' => 'parity', 'board.exam_more' => 'examine', 'board.exam_first' => 'examine', 'board.exam_ask' => 'examine-first', 'op.bad_runs' => 'examine-first', 'file.todo.examine' => 'examine-first', 'bubble.table_exam' => 'examine-first',
     'file.todo.wait' => 'wait', 'op.no.placed' => 'wait', 'op.broken' => 'look-again', 'op.half' => 'again-or-undo', 'op.undo_half' => 'forum', 'op.astray_do' => 'forum', 'op.broken_undo' => 'look-again', 'op.look_first' => 'look', 'op.next.look' => 'look', 'file.mine' => 'that-was-me', 'op.copy' => 'no-hurry',
     'bubble.table_case' => 'can-help', 'bubble.table_ready' => 'can-help', 'bubble.table_cant' => 'cannot-help', 'bubble.table' => 'nobody', 'op.none' => 'none-needed', 'bubble.ok' => 'nobody',
@@ -29,7 +29,7 @@ const HIPPO_QUIET = [
     'board.leave', 'board.stake', 'board.step', 'board.diag', 'board.forum', 'board.more', 'board.above', 'board.to_sheet', 'board.format', 'board.safe_op', 'board.sheet', 'board.head', 'board.head_only', 'board.head_calm', 'board.diag_too', 'board.copy', 'board.reads', 'board.wear', 'board.crc', 'board.table_changed', 'board.table_less',
     'op.title', 'op.what', 'op.helps', 'op.helps_gone', 'op.helps_other', 'op.helps_files', 'op.not', 'op.not_format', 'op.not_files', 'op.not_pool', 'op.none_seen', 'op.none_at', 'op.none_yet', 'op.state.', 'op.no.', 'op.no_undo.', 'op.line.', 'op.look', 'op.again', 'op.look_text', 'op.at', 'op.fine', 'op.auto', 'op.rest', 'op.found', 'op.away', 'op.luks',
     'op.today', 'op.today_none', 'op.now_other', 'op.now_torn', 'op.good', 'op.good_is', 'op.exact', 'op.writes', 'op.bytes_start', 'op.bytes_both', 'op.saves', 'op.saves_text', 'op.failed', 'op.failed_undo', 'op.past', 'op.back', 'op.next_title', 'op.tail', 'op.astray', 'op.bad', 'op.undone', 'op.files', 'op.left', 'op.undo', 'op.no_log',
-    'file.todo.again', 'bubble.aged', 'bubble.back', 'bubble.look', 'bubble.wait', 'bubble.unseen', 'bubble.new', 'bubble.crc', 'bubble.table_stopped',
+    'op.step.', 'op.wait', 'bubble.table_wait', 'bubble.table_looks', 'still_looks', 'board.main', 'file.todo.again', 'bubble.aged', 'bubble.back', 'bubble.look', 'bubble.wait', 'bubble.unseen', 'bubble.new', 'bubble.crc', 'bubble.table_stopped',
     'sheet.show', 'sheet.back', 'sheet.download', 'sheet.keep', 'sheet.title', 'sheet.sub', 'sheet.first', 'sheet.f1', 'sheet.f2', 'sheet.f3', 'sheet.f4', 'sheet.places', 'sheet.only_if', 'sheet.parity', 'sheet.col.', 'sheet.no_fs', 'sheet.unseen', 'sheet.on_paper', 'sheet.how', 'sheet.paste', 'sheet.w1', 'sheet.w2', 'sheet.w3', 'sheet.w4', 'sheet.w5', 'sheet.w5_head',
     'sheet.steps', 'sheet.t1', 'sheet.t2', 'sheet.t3', 'sheet.open', 'sheet.not', 'sheet.not_table', 'sheet.not_marks', 'sheet.limit', 'sheet.do.', 'sheet.should', 'sheet.marks', 'sheet.m0', 'sheet.m1', 'sheet.m2', 'sheet.m3', 'sheet.m4', 'sheet.m5', 'sheet.a1', 'sheet.a2', 'sheet.without', 'sheet.no_pool', 'sheet.no_other', 'sheet.no_moved', 'sheet.no_kind', 'sheet.no_parity', 'sheet.no_way', 'sheet.marked',
 ];
@@ -55,6 +55,13 @@ const HIPPO_START = [
         'it' => ['one' => 'Non ho mai controllato {names}. Se gli manca la tabella, non avviare l\'array e chiedi nel forum di Unraid.', 'other' => 'Non ho mai controllato {names}. Se a uno di loro manca la tabella, non avviare l\'array e chiedi nel forum di Unraid.'],
         'fr' => ['one' => 'Je n\'ai jamais examiné {names}. S\'il lui manque la table, ne démarre pas l\'array et demande sur le forum Unraid.', 'other' => 'Je n\'ai jamais examiné {names}. S\'il manque la table à l\'un d\'eux, ne démarre pas l\'array et demande sur le forum Unraid.'],
         'es' => ['one' => 'Nunca he examinado {names}. Si le falta la tabla, no inicies el array y pregunta en el foro de Unraid.', 'other' => 'Nunca he examinado {names}. Si a uno de ellos le falta la tabla, no inicies el array y pregunta en el foro de Unraid.'],
+    ],
+    'op.next.wait' => [
+        'en' => 'Don\'t start the array yet: I am not done.',
+        'de' => 'Starte das Array noch nicht: Ich bin noch nicht fertig.',
+        'it' => 'Non avviare ancora l\'array: non ho ancora finito.',
+        'fr' => 'Ne démarre pas encore l\'array : je n\'ai pas fini.',
+        'es' => 'No inicies todavía el array: aún no he terminado.',
     ],
     'op.next.look' => [
         'en' => 'Let me look at your disks first, and don\'t start the array yet.',
@@ -236,9 +243,11 @@ function testHippoRules(): void
         'the kernel has another table at one, and of another one he knows nothing' => [['do' => 'restart'], [$row('disk1', 'lag', 'restart'), $row('disk2', 'unknown', null, ['place' => 'data', 'cant' => 'errors'])]]];
     foreach ($start as $what => $x) {
         same("hippo rules: may the array be started: $what", $x[0], hippoMayStart($x[1], $x[2] ?? [], $x[3] ?? true, $x[4] ?? null));
+        same("hippo rules: … while he works, or the array starts: $what", ['do' => 'wait'], hippoMayStart($x[1], $x[2] ?? [], $x[3] ?? true, $x[4] ?? null, 'wait'));
+        check("hippo rules: … his last job never said how it ended: $what", ($x[4] ?? null) !== null || hippoMayStart($x[1], $x[2] ?? [], $x[3] ?? true, null, 'look') === ['do' => 'look']);
     }
     require_once OFFICE_DIR . '/src/hippocrash-stopped.php';
-    foreach (['nobody looked yet' => [null, ['do' => 'look']], 'this one first' => ['waits', ['do' => 'look', 'name' => 'tank']], 'he works' => ['works', ['do' => 'start'], ['do' => 'write']], 'he looks' => ['looks', ['do' => 'start'], ['do' => 'look']], 'yes' => [null, ['do' => 'start', 'pools' => [], 'none' => ['disk2']]],
+    foreach (['nobody looked yet' => [null, ['do' => 'look']], 'this one first' => ['waits', ['do' => 'look', 'name' => 'tank']], 'he works' => ['works', ['do' => 'start'], ['do' => 'write']], 'he looks' => ['looks', ['do' => 'start'], ['do' => 'look']], 'yes' => [null, ['do' => 'start', 'pools' => [], 'none' => ['disk2']]], 'the array starts already' => [null, ['do' => 'wait']],
               'yes, but one pool is never to be formatted' => ['unsure', ['do' => 'start', 'pools' => ['tank']]], 'an answer nobody has thought of' => ['unsure', ['do' => 'brandnew']]] as $what => $x) {
         same("hippo rules: the notice above every page: $what", $x[0], officeHippoStoppedNotice(['begin' => $x[1], 'job' => $x[2] ?? null]));
     }
@@ -410,6 +419,16 @@ function testHippoAdvice(): void
             $o->accident('sdc', 'zero'); $o->operate('disk1'); $o->before['undo'] = function ($o): void { $o->before = []; throw new RuntimeException('killed'); }; $undo($o);
             $later(); $o->job('look');
         }, 'none-needed parity start'],
+        'he takes it back right now' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->operate('disk1'); hippoOpKeep('step', ['do' => 'undo', 'step' => 'write', 'name' => 'disk1', 'at' => time()]); }, 'no-start | no-start'],
+        'he writes right now' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->job('look'); hippoOpKeep('step', ['do' => 'write', 'step' => 'write', 'name' => 'disk1', 'at' => time()]); }, 'no-start operate | no-start'],
+        'he looks right now, and all was well' => ['mbr', function ($o) { $o->job('look'); hippoOpKeep('step', ['do' => 'look', 'step' => 'look', 'name' => 'disk1', 'at' => time()]); }, 'no-start | '],
+        'his job was ended and never said how' => ['mbr', function ($o) { $o->job('look'); hippoOpKeep('step', ['do' => 'look', 'step' => 'look', 'name' => 'disk1', 'at' => time() - 60]); }, 'look | '],
+        'the array starts, and all was well' => ['mbr', function ($o) { $o->job('look'); $o->var['fsState'] = 'Starting'; $o->again(); }, ''],
+        'the array has been starting for long' => ['mbr', function ($o) { $o->job('look'); $o->var['fsState'] = 'Starting'; $o->again(); hippoOpKeep('moves', ['word' => 'Starting', 'at' => time() - 400]); }, 'diagnostics-then-restart | '],
+        'the array has been starting for long, an operation was broken off' => ['mbr', function ($o) {
+            $o->accident('sdc', 'zero'); $o->before['write'] = function ($o): void { $o->before = []; throw new RuntimeException('killed'); }; $o->operate('disk1');
+            $o->var['fsState'] = 'Starting'; $o->again(); hippoOpKeep('moves', ['word' => 'Starting', 'at' => time() - 400]);
+        }, 'look-again | not-yet'],
     ];
     $states = $want = [];
     $boot = $GLOBALS['hippoBoot'] ?? null;

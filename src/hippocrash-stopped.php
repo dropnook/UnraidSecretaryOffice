@@ -25,7 +25,18 @@ function officeHippoStopped(?array $agent = null, ?string $run = null, ?int $now
     $file = ($run ?? officeRunDir()) . '/hippocrash-op/state.json';
     clearstatcache(true, $file);
     $s = is_link($file) ? null : officeReadJson($file);
-    return is_array($s) && is_int($s['time'] ?? null) && is_array($s['disks'] ?? null) && abs(($now ?? time()) - $s['time']) <= HIPPO_STOPPED_FRESH ? $s : null;
+    if (!is_array($s) || !is_int($s['time'] ?? null) || !is_array($s['disks'] ?? null) || abs(($now ?? time()) - $s['time']) > HIPPO_STOPPED_FRESH) {
+        return null;
+    }
+    // a click he hasn't taken yet, or has just taken: that state was written before it, and nothing in it is a yes any more
+    foreach (($s['job'] ?? null) === null ? ['ask', 'step'] : [] as $what) {
+        clearstatcache(true, dirname($file) . "/$what.json");
+        $x = is_link(dirname($file) . "/$what.json") ? null : officeReadJson(dirname($file) . "/$what.json");
+        if (is_array($x) && is_int($x['at'] ?? null) && $x['at'] >= $s['time'] - ($what === 'ask' ? HIPPO_STOPPED_FRESH : 0)) {
+            return ['job' => ['do' => (string) ($x['do'] ?? ''), 'step' => 'begin', 'name' => (string) ($x['name'] ?? $x['disk'] ?? ''), 'at' => $x['at']], 'begin' => ['do' => 'wait']] + $s;
+        }
+    }
+    return $s;
 }
 
 /**
@@ -42,6 +53,7 @@ function officeHippoStoppedNotice(array $s): ?string
         'look' => isset($b['name']) ? 'waits' : null,
         'missing', 'first', 'ask', 'new' => 'waits',
         'restart' => 'restart',
+        'wait' => null,                 // (without a job: the array starts or stops)
         'start' => ($b['pools'] ?? []) === [] ? null : 'unsure',
         default => 'unsure',
     };

@@ -1020,6 +1020,8 @@ function stillLines(into) {
     if (Office.stillOpen(desk) && Office.has(`${desk}.still_open`)) {
       const a = el('a', '', t(`${desk}.still_open`));
       a.href = `#/${desk}/${Office.stillOpen(desk)}`;
+      a.className = 'still-open';
+      a.hidden = a.hash === location.hash;
       into.append(' ', a);
     }
     const ask = k.ask && typeof k.ask === 'object' ? k.ask : null;
@@ -5528,6 +5530,8 @@ async function start() {
   ['pointerup', 'pointercancel'].forEach((ev) => document.addEventListener(ev, () => setTimeout(() => { pressed = 0; }, 0), true));
   window.addEventListener('scroll', relaxDesk, { passive: true });
   window.addEventListener('hashchange', route);
+  // the way to a page isn't shown on that page (stillLines())
+  window.addEventListener('hashchange', () => document.querySelectorAll('.still-open').forEach((a) => { a.hidden = a.hash === location.hash; }));
   route();
   // desks that want to know something on every page (the caretaker's badge), unless the office is locked
   for (const d of Office.desks.values()) if (d.started) d.started();

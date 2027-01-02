@@ -1071,7 +1071,8 @@ function hippoSheetHead(array $e): array
 
 /**
  * The first steps of a block that goes to the partition a disk's data lies in: it is named and has exactly its size. An array disk's through md, so that parity learns of it (tried on Unraid 7.4.1
- * with the array running) — and that name belongs to a place, not to a disk: the kernel is asked whether the disk with this serial is there. A pool disk's by its serial. Null: it can't be named for sure
+ * with the array running) — and that name belongs to a place, not to a disk: the kernel is asked whether the disk with this serial is there,
+ * and only after the device itself has answered: with the array stopped there is none, the block stops, and nobody reads /proc/mdstat then (hippoOpStopped() says what that does). A pool disk's by its serial. Null: it can't be named for sure
  */
 function hippoSheetPart(array $e): ?array
 {
@@ -1082,7 +1083,7 @@ function hippoSheetPart(array $e): ?array
         $size <= 0 || (int) ($e['part'] ?? 1) < 1 || hippoSheetName($e) === null => null,
         ($e['place'] ?? '') === 'data' && (int) ($e['part'] ?? 1) !== 1 => null,             // a pool's disk that went into the array: what the record has of it stood in another partition than the array's
         ($e['place'] ?? '') === 'data' => preg_match('/^md(\d{1,2})(p1)?$/D', (string) ($e['md'] ?? ''), $m) && ($e['name'] ?? '') === "disk$m[1]" && preg_match('/^[\w.:+=-]{4,120}$/D', (string) ($e['id'] ?? ''))
-            ? ["N=$m[1]", 'PART=/dev/md${N}' . ($m[2] ?? ''), "grep -qxF \"rdevId.\$N={$e['id']}\" /proc/mdstat", $check] : null,
+            ? ["N=$m[1]", 'PART=/dev/md${N}' . ($m[2] ?? ''), $check, "grep -qxF \"rdevId.\$N={$e['id']}\" /proc/mdstat"] : null,
         ($e['place'] ?? '') === 'pool' && hippoSafe($byid) => ["PART=/dev/disk/by-id/$byid-part" . (int) ($e['part'] ?? 1), $check],
         default => null,
     };

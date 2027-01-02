@@ -393,7 +393,7 @@ function caseBox(p, c, top, flat) {
     toSheet(c, s.at, steps);
     under(s.at.diag !== undefined ? 'diag' : '@diag_too', linkButton(T('board.diag'), '/Tools/Diagnostics'));
     under('@safe_op', sheetButton(), linkButton(T('board.diag'), '/Tools/Diagnostics'));
-    under('@back_op', page === 'table' ? null : toTable());
+    under('@back_op', page === 'table' ? linkButton(T('board.main'), '/Main') : toTable());
     if (filedCase(c)) ['@ask', '@table_less', '@mark_changed', '@mark_held', '@table_parity', 'always'].forEach((k) => under(k, forumButton()));
     box.append(el('h4', '', T('board.step')), steps);
   }
@@ -1296,7 +1296,8 @@ const odd = (d) => flagged(d) || !!heat(d) || (num(d.left) && d.left <= 10);
 /** … and what his look says of the array, or of the pool: a disk that failed or is gone reports nothing here, and that is no «nothing stood out» */
 function troubled(g) {
   const its = patients().filter((p) => ['bad', 'look'].includes(p.verdict) && (g.key === 'array' ? p.kind !== 'pool' : p.kind === 'pool' && `pool:${p.name}` === g.key));
-  const said = its.flatMap((p) => (cases(p).length ? cases(p).map((c) => ({ name: (c.p && c.p.name) || p.name, bad: c.level === 'bad' })) : [{ name: p.name, bad: p.verdict === 'bad' }]));
+  // … but its table says nothing of how the disk itself is: that one is counted with the disk file
+  const said = its.flatMap((p) => (cases(p).length ? cases(p).filter((c) => !/^table_/.test(c.sit)).map((c) => ({ name: (c.p && c.p.name) || p.name, bad: c.level === 'bad' })) : [{ name: p.name, bad: p.verdict === 'bad' }]));
   const all = [...said, ...g.disks.filter(odd).map((d) => ({ name: d.name, bad: d.level === 'bad' || heat(d) === 'danger' }))];
   return [...new Set(all.map((x) => x.name))].map((name) => ({ name, bad: all.some((x) => x.name === name && x.bad) }));
 }
@@ -1752,7 +1753,9 @@ function sheet(copy) {
   [...filed(), ...rest()].forEach((d) => table.append(line([[placeName(d), ...(d.at ? [] : [el('br'), T('sheet.unseen')])], d.id || '–', size(d.size), d.place === 'parity' ? T('sheet.no_fs') : fsName(d.fs)], 'td')));
   p.append(table);
 
-  const some = (what) => held().filter((d) => has(d, what));
+  // the ill ones first: whoever takes the first block there is, is at the right disk
+  const ill = (d) => (['gone', 'changed', 'mark'].includes(d.state) ? 0 : 1);
+  const some = (what) => held().filter((d) => has(d, what)).sort((a, b) => ill(a) - ill(b));
   const none = (why) => held().filter((d) => d.sheet && d.sheet.no === why).map((d) => placeName(d));
   const only = el('div', 'hc-sheet-file');
   if (['table', 'marks', 'head'].some((what) => some(what).length)) {
@@ -2153,7 +2156,16 @@ function opStopped() {
     c.append(el('span', 'spin'), el('span', '', T(`op.step.${key}`, { name: job && job.name ? placeName(opDisks().find((d) => d.name === job.name) || { name: job.name }) : '' })));
     out.push(c);
   }
-  if (!table.stopped) { out.push(el('div', 'callout', T('op.wait'))); return out; }
+  if (!table.stopped) {
+    const c = el('div', `callout${table.long ? ' warn' : ''}`, T('op.wait'));
+    if (table.long) {
+      c.append(' ', T('op.wait_long'));
+      if (opAway().length || opDisks().some((d) => ['gone', 'changed'].includes(d.state))) opAuto().forEach((x) => c.append(el('br'), el('span', '', x)));
+      c.appendChild(el('div', 'hc-act')).appendChild(linkButton(T('board.diag'), '/Tools/Diagnostics'));
+    }
+    out.push(c);
+    return out;
+  }
   const said = table.said;
   if (said && said.no && !opWorks()) {
     const d = opDisks().find((x) => x.name === said.name) || { name: said.name || '' };
@@ -2176,13 +2188,13 @@ function opStopped() {
   const half = opDisks().filter((d) => d.copy);               // well, and only a GPT's second copy is missing: he can write it, and nothing waits for it
   const fine = opDisks().filter((d) => ['ok', 'lag', 'alike'].includes(d.state) && !d.copy);
   const rest = opDisks().filter((d) => !['ok', 'lag', 'alike', 'gone', 'changed'].includes(d.state));
-  const begin = table.begin || { do: 'look' };
+  const begin = opWorks() ? { do: 'wait' } : table.begin || { do: 'look' };          // he works, or was asked to just now: what was true before is no yes any more
   // may the array be started: one answer for the whole page (hippoMayStart()). After an operation it is the first step on that card
   if (!opTop().some((o) => o.holds)) out.push(el('div', `callout${begin.do === 'start' && ![...(begin.pools || []), ...(begin.none || [])].length ? '' : ' warn'}`, nextText(begin)));
   if (!opTop().some((o) => o.holds) && nextForum(begin)) out[out.length - 1].appendChild(el('div', 'hc-act')).appendChild(forumButton());
   const say = (l) => Office.namesSome(l.map(placeName));
   const sum = el('div', 'hc-part-box');
-  if (!ill.length && !opAway().length && !opTop().some(opBad)) sum.appendChild(el('strong', '', `${T(rest.length ? 'op.none_seen' : 'op.none')} `));
+  if (!ill.length && !opAway().length && !opTop().some(opBad) && !opWorks()) sum.appendChild(el('strong', '', `${T(rest.length ? 'op.none_seen' : 'op.none')} `));
   sum.append(el('span', '', [fine.length ? T('op.fine', { n: fine.length, names: say(fine) }) : '', T('op.at', { when: when(table.at) })].filter(Boolean).join(' ')));
   sum.appendChild(el('div', 'hc-act')).appendChild(look(true));
   out.push(...ill.map(opPatient), ...half.map(opPatient), sum);
@@ -2322,6 +2334,7 @@ function tablePage() {
 function tableBubble() {
   const back = opTop().find((o) => o.holds);
   if (opWorks()) return T(!opJob() || opJob().do === 'look' ? 'bubble.table_looks' : 'bubble.table_works');
+  if (table && !table.stopped) return T('bubble.table_wait');
   if (back) return T('op.back', { name: opPlace(back) });
   if (!table) return T(!opBoards().length && !opAway().length && !opExam() ? (aged() ? 'bubble.aged' : 'bubble.table') : opCan() ? 'bubble.table_case' : opExam() ? 'bubble.table_exam' : 'bubble.table_cant');
   const ill = opDisks().filter((d) => ['gone', 'changed'].includes(d.state));

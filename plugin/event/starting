@@ -1,0 +1,11 @@
+#!/bin/bash
+# The array is about to start (beginning of cmdStart). Unraid has written
+# «Starting» into var.ini and waits for this script before it touches a disk:
+# does Dr. Hippocrash work on one right now (agent/desks/hippocrash-op.php, his
+# job's lock), the start waits until he has let go, at most 60 s. He asks var.ini
+# right before he writes (hippoOpGuard()), so either he is done first, or he
+# writes nothing. Nobody works: nothing happens here.
+lock=${1:-}
+[[ "$lock" == /* ]] || lock=/var/run/unraid-secretary-office/hippocrash-op/lock
+[[ -f "$lock" && ! -L "$lock" ]] && flock -s -w 60 "$lock" true
+exit 0

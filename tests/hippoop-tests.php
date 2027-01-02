@@ -108,12 +108,11 @@ final class HippoOpBench
             $this->kernel($d);
         }
         $this->again();
-        file_put_contents("$t/mdstat", "sbName=/boot/config/super.dat\nmdState=STOPPED\n");
         file_put_contents("$t/proc/swaps", "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n");
         file_put_contents("$t/proc/self/mountinfo", "22 1 0:2 / / rw shared:1 - rootfs rootfs rw\n");
         file_put_contents("$t/op-zpool", "#!/bin/bash\necho 'no pools available'\n");
         chmod("$t/op-zpool", 0700);
-        $GLOBALS['hippoPaths'] = ['mdstat' => "$t/mdstat", 'sys' => "$t/sys", 'proc' => "$t/proc", 'boot' => "{$this->room}/boot", 'tmp' => "{$this->room}/tmp", 'zpool' => "$t/op-zpool"] + $this->b->paths();
+        $GLOBALS['hippoPaths'] = ['sys' => "$t/sys", 'proc' => "$t/proc", 'boot' => "{$this->room}/boot", 'tmp' => "{$this->room}/tmp", 'zpool' => "$t/op-zpool"] + $this->b->paths();
     }
 
     /** disks.ini and var.ini as the test has them now */
@@ -292,8 +291,6 @@ function testHippoOpNo(): void
         'the array is formatting' => ['array', fn ($o) => $ini($o, [], ['fsState' => 'Formatting'])],
         'Unraid says nothing' => ['array', fn ($o) => file_put_contents("{$o->b->tmp}/lab/var.ini", '')],
         'Unraid\'s driver is on' => ['array', fn ($o) => $ini($o, [], ['mdState' => 'STARTED'])],
-        'the driver says it runs, Unraid\'s file is old' => ['array', fn ($o) => file_put_contents("{$o->b->tmp}/mdstat", "mdState=STARTED\n")],
-        'the driver can\'t be asked' => ['array', fn ($o) => unlink("{$o->b->tmp}/mdstat")],
         'one of the array\'s own devices is there' => ['array', fn ($o) => mkdir("{$o->b->tmp}/lab/block/md1p1")],
         'another disk in its place' => ['none', fn ($o) => $ini($o, ['disk1' => ['id' => 'MODEL_OTHER', 'idSb' => 'MODEL_OTHER']]), 'MODEL_OTHER'],
         'another disk in its place, the page still showed the old one' => ['changed', fn ($o) => $ini($o, ['disk1' => ['id' => 'MODEL_OTHER', 'idSb' => 'MODEL_OTHER']])],
@@ -402,7 +399,7 @@ function testHippoOpLastLook(): void
 {
     $late = [
         'the array starts' => ['array', function (HippoOpBench $o) { $o->var['fsState'] = 'Starting'; $o->again(); }],
-        'the driver starts' => ['array', fn (HippoOpBench $o) => file_put_contents("{$o->b->tmp}/mdstat", "mdState=STARTED\n")],
+        'the array\'s devices appear' => ['array', fn (HippoOpBench $o) => mkdir("{$o->b->tmp}/lab/block/md1p1")],
         'somebody mounts it' => ['held_mount', fn (HippoOpBench $o) => file_put_contents("{$o->b->tmp}/proc/self/mountinfo", "31 22 8:32 / /mnt/disks/x rw - xfs /dev/sdc rw\n")],
         'another table appears on it' => ['changed', fn (HippoOpBench $o) => $o->accident('sdc', 'foreign')],
         'it stops answering' => ['unread', fn (HippoOpBench $o) => $o->b->say['sdc']['spot'] = [1, '']],
@@ -432,6 +429,174 @@ function testHippoOpLastLook(): void
         } finally {
             $o->close();
         }
+    }
+}
+
+/**
+ * Nobody in the office asks the array's driver by itself. With the array stopped Unraid loads it anew after every change of a disk, and one read of /proc/mdstat in that moment brings the kernel down: no array starts any more until the
+ * server was restarted (seen after the third operation on a real one). Only the sheet's blocks for the running array name it, and they ask the array's device first, which isn't there with the array stopped
+ */
+function testHippoNoDriver(): void
+{
+    $found = [];
+    foreach (['agent', 'src', 'plugin', 'public', 'backup', 'gather', 'smartmover'] as $dir) {
+        foreach (is_dir(OFFICE_DIR . "/$dir") ? new RecursiveIteratorIterator(new RecursiveDirectoryIterator(OFFICE_DIR . "/$dir", FilesystemIterator::SKIP_DOTS)) : [] as $f) {
+            if (!$f->isFile() || !in_array($f->getExtension(), ['php', 'sh', 'page', 'plg', ''], true)) {
+                continue;
+            }
+            $text = $f->getExtension() === 'php' ? php_strip_whitespace($f->getPathname()) : (string) preg_replace('/^\s*#.*$/m', '', (string) file_get_contents($f->getPathname()));
+            $n = preg_match_all('/mdstat|mdcmd|md_mod|md-mod/', $text);
+            $n > 0 && $found[$f->getFilename()] = $n;
+        }
+    }
+    ksort($found);
+    // paritywhy.php reads what the syslog and the cron files say of mdcmd
+    same('hippo no driver: nobody reads /proc/mdstat or calls mdcmd', ['hippocrash-file.php' => 4, 'paritywhy.php' => 2], $found);
+    $file = (string) file_get_contents(OFFICE_DIR . '/agent/desks/hippocrash-file.php');
+    $code = '';
+    foreach (['hippoSheetParity', 'hippoSheetPart'] as $name) {
+        $code .= preg_match("/^function $name\\(.*?^}/ms", $file, $m) ? $m[0] : '';
+    }
+    same('hippo no driver: … in the sheet\'s blocks for the running array alone', 4, preg_match_all('/mdstat|mdcmd/', $code));
+    $seen = 0;
+    foreach (['gpt', 'mbr'] as $label) {
+        $o = new HippoOpBench('hippo-no-driver', $label);
+        try {
+            foreach (hippoOpRecord() as $e) {
+                foreach ([...hippoSheet($e), ...hippoSheetMarks($e), ...hippoSheetHead($e)] as [$k, $block]) {
+                    $at = strpos($block, '/proc/mdstat');
+                    $dev = strpos($block, 'blockdev --getsize64 $PART');
+                    $seen += (int) ($at !== false);
+                    in_array($k, ['table', 'save', 'write', 'look'], true) && same("hippo no driver: {$e['name']}, $label, $k: it isn't asked", [false, false], [$at, strpos($block, 'mdcmd')]);
+                    $at !== false && check("hippo no driver: {$e['name']}, $label, $k: the array's own device first", $dev !== false && $dev < $at && (strpos($block, 'mdcmd') ?: PHP_INT_MAX) > $at);
+                }
+            }
+            // … nor by what he runs himself, there and back
+            $o->accident('sdc', 'foreign');
+            $o->operate('disk1');
+            $ran = $o->ran;
+            $o->job('undo', hippoOps()[0]['op']);
+            same("hippo no driver: $label: an operation and its way back", [['table', 'save', 'write', 'look', 'undo'], 0], [array_column([...$ran, ...$o->ran], 0), preg_match_all('/mdstat|mdcmd/', implode("\n", array_column([...$ran, ...$o->ran], 1)))]);
+        } finally {
+            $o->close();
+        }
+    }
+    check('hippo no driver: a block for the running array was among them', $seen > 0);
+}
+
+/** The array starts while he works. Before the first byte: nothing is written, however late it begins. After that it is the start that waits, for as long as he holds his lock (event/starting) */
+function testHippoOpStart(): void
+{
+    $start = ['Unraid begins to start it' => function (HippoOpBench $o): void { $o->var['fsState'] = 'Starting'; $o->again(); }, 'its devices are there' => fn (HippoOpBench $o) => mkdir("{$o->b->tmp}/lab/block/md1p1"),
+              'Unraid\'s file is gone' => fn (HippoOpBench $o) => unlink("{$o->b->tmp}/lab/var.ini"), 'the kernel\'s list is gone' => fn (HippoOpBench $o) => rename("{$o->b->tmp}/lab/block", "{$o->b->tmp}/lab/block-away")];
+    foreach ($start as $what => $do) {
+        foreach (['write', 'undo'] as $kind) {
+            $o = new HippoOpBench('hippo-op-start');
+            try {
+                $o->accident('sdc', 'zero');
+                $o->job('look');
+                $seen = (string) $o->shown('disk1')['look']['seen'];
+                $kind === 'undo' && $o->job('write', 'disk1', 'MODEL_SERIAL-disk1', $seen);
+                $sum = $o->sum();
+                $o->before[$kind] = function (HippoOpBench $o) use ($do): void { $o->before = []; $do($o); };                // the block has begun, and has all its questions before it
+                $kind === 'undo' ? $o->job('undo', hippoOps()[0]['op']) : $o->job('write', 'disk1', 'MODEL_SERIAL-disk1', $seen);
+                same("hippo op start: $what after the $kind block has begun: nothing is written", [true, $kind], [$sum === $o->sum(), $o->kinds()[count($o->kinds()) - 1]]);
+                is_dir("{$o->b->tmp}/lab/block-away") && rename("{$o->b->tmp}/lab/block-away", "{$o->b->tmp}/lab/block");
+            } finally {
+                $o->close();
+            }
+        }
+    }
+    $dir = sys_get_temp_dir() . '/office-tests-hippo-start-' . getmypid();
+    mkdir($dir, 0700);
+    try {
+        $hook = function (string $lock): array { $t = hrtime(true); exec('bash ' . escapeshellarg(OFFICE_DIR . '/plugin/event/starting') . ' ' . escapeshellarg($lock) . ' 2>&1', $out, $exit); return [$exit, $out, (hrtime(true) - $t) / 1e9]; };
+        check('hippo op start: the hook can be run', is_executable(OFFICE_DIR . '/plugin/event/starting'));
+        [$exit, $out, $took] = $hook("$dir/lock");
+        same('hippo op start: he never worked here: nobody waits', [0, [], true], [$exit, $out, $took < 1]);
+        touch("$dir/lock");
+        [$exit, $out, $took] = $hook("$dir/lock");
+        same('hippo op start: he doesn\'t work right now: nobody waits', [0, [], true], [$exit, $out, $took < 1]);
+        $p = proc_open(['flock', '-x', "$dir/lock", 'sh', '-c', 'echo on; sleep 1.5'], [1 => ['pipe', 'w']], $io);
+        fgets($io[1]);
+        [$exit, $out, $took] = $hook("$dir/lock");
+        same('hippo op start: he works: the start waits until he has let go, and no longer', [0, [], true], [$exit, $out, $took > 1 && $took < 10]);
+        proc_close($p);
+        same('hippo op start: … a minute at most, whatever holds him up', 1, preg_match('/^\[\[.*flock -s -w 60 "\$lock" true$/m', (string) file_get_contents(OFFICE_DIR . '/plugin/event/starting')));
+        same('hippo op start: it is his own lock', 1, substr_count((string) file_get_contents(OFFICE_DIR . '/plugin/event/starting'), '/var/run/unraid-secretary-office/hippocrash-op/lock'));
+    } finally {
+        exec('rm -rf ' . escapeshellarg($dir));
+    }
+}
+
+/** While he works, and from the click until a look has said how the disks are, nothing allows the array's start: not his page, not the notice, not a card. And how long the array has been starting or stopping */
+function testHippoOpWaits(): void
+{
+    $o = new HippoOpBench('hippo-op-waits');
+    try {
+        $state = fn (): array => hippoOpState($GLOBALS['hippoPaths']);
+        $may = fn (array $s): array => [$s['begin']['do'], array_values(array_unique(array_column(array_merge(...array_column($s['ops'], 'steps') ?: [[]]), 'do'))), $s['job'] !== null];
+        $o->accident('sdc', 'zero');
+        $o->operate('disk1');
+        same('hippo op waits: operated, nobody works: he says start it', ['start', true, false], [$may($state())[0], in_array('start', $may($state())[1], true), $may($state())[2]]);
+        $seen = [];
+        foreach (['undo', 'write', 'look', 'save', 'table'] as $kind) {
+            $o->before[$kind] = function () use (&$seen, $kind, $state, $may): void { $lock = fopen(hippoOpDir() . '/lock', 'ce'); $seen[$kind] = [$may($state())[0], in_array('start', $may($state())[1], true)]; fclose($lock); };
+        }
+        $o->job('undo', hippoOps()[0]['op']);
+        $o->operate('disk1');
+        $o->before = [];
+        ksort($seen);
+        same('hippo op waits: at every step of an operation and of its way back', array_fill_keys(['look', 'save', 'table', 'undo', 'write'], ['wait', false]), $seen);
+        $begun = [];
+        $go = function () use (&$begun, $state, $may): void { $begun = [$may($state()), hippoOpKept('ask')]; };
+        hippoOpKeep('ask', ['v' => 1, 'at' => time(), 'do' => 'undo', 'op' => hippoOps()[0]['op']]);
+        hippoOpNight(1, $go);
+        same('hippo op waits: taken by the night shift, and his job has no lock yet', [['wait', [], true], [], 'wait'], [$begun[0] ?? null, $begun[1] ?? null, hippoOpKept('state')['begin']['do']]);
+        hippoOpKeep('step', ['do' => 'undo', 'step' => 'write', 'name' => 'disk1', 'at' => time() - 60]);
+        same('hippo op waits: his job is gone and never said how it ended: he looks first', ['look', false], [$may($state())[0], in_array('start', $may($state())[1], true)]);
+        $o->job('look');
+        same('hippo op waits: … and that look settles it', 'start', $may($state())[0]);
+
+        // the page's side: between the click and the next state
+        $run = dirname(hippoOpDir()) . '/web-waits';
+        mkdir("$run/hippocrash-op", 0700, true);
+        file_put_contents("$run/web.php", '<?php require ' . var_export(OFFICE_DIR . '/src/bootstrap.php', true) . '; require_once ' . var_export(OFFICE_DIR . '/src/hippocrash-stopped.php', true) . '; $run = ' . var_export($run, true) . ';' . <<<'PHP'
+            $agent = ['running' => false, 'no_data' => ['array' => 'Stopped', 'dir' => '/x']];
+            $put = function (string $what, ?array $x) use ($run): void { $x === null ? @unlink("$run/hippocrash-op/$what.json") : file_put_contents("$run/hippocrash-op/$what.json", json_encode($x)); };
+            $now = time();
+            $see = function () use ($agent, $run): array { $s = officeHippoStopped($agent, $run); return [$s['begin']['do'], $s['job']['do'] ?? null, officeHippoStoppedNotice($s), officeHippoStoppedAsk('hippocrash.op_look', [], $agent, $run, 0.0)['error']['key'] ?? null]; };
+            $put('state', ['time' => $now, 'disks' => [], 'job' => null, 'begin' => ['do' => 'start', 'pools' => [], 'none' => []]]);
+            $out['idle'] = array_slice([officeHippoStopped($agent, $run)['begin']['do'], officeHippoStoppedNotice(officeHippoStopped($agent, $run))], 0);
+            $put('ask', ['v' => 1, 'at' => $now, 'do' => 'undo', 'op' => 'x']);
+            $out['asked'] = $see();
+            $put('step', ['do' => 'write', 'step' => 'begin', 'name' => 'disk1', 'at' => $now]);
+            $put('ask', null);
+            $out['taken'] = $see();
+            $put('step', ['do' => 'write', 'step' => 'write', 'name' => 'disk1', 'at' => $now - 20]);
+            $out['left'] = officeHippoStopped($agent, $run)['begin']['do'];
+            $put('step', null);
+            $put('ask', ['v' => 1, 'at' => $now - 600, 'do' => 'undo']);
+            $out['old'] = officeHippoStopped($agent, $run)['begin']['do'];
+            echo json_encode($out);
+            PHP);
+        $web = json_decode((string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$run/web.php")), true) ?? [];
+        same('hippo op waits: the page before a click', ['start', null], $web['idle'] ?? null);
+        same('hippo op waits: … from the click on, though the state is from before', [['wait', 'undo', 'works', 'op_busy'], ['wait', 'write', 'works', 'op_busy']], [$web['asked'] ?? null, $web['taken'] ?? null]);
+        same('hippo op waits: … what an older job or an older click left says nothing: the newer state does', ['start', 'start'], [$web['left'] ?? null, $web['old'] ?? null]);
+
+        // the array starts, or stops, and doesn't come to an end
+        $tick = function (string $word, ?int $ago = null) use ($o, $go): array { $o->var['fsState'] = $word; $o->again(); $ago !== null && hippoOpKeep('moves', ['at' => time() - $ago] + hippoOpKept('moves')); $GLOBALS['hippoOpNext'] = -INF; hippoOpNight(1, $go); $s = hippoOpKept('state'); return [$s['stopped'], $s['long'], $s['begin']['do']]; };
+        same('hippo op waits: the array starts · for four minutes · for more than five · then it stops, from the beginning · and is stopped', [[false, false, 'wait'], [false, false, 'wait'], [false, true, 'wait'], [false, false, 'wait'], [true, false, 'start'], []],
+            [$tick('Starting'), $tick('Starting', 240), $tick('Starting', 301), $tick('Stopping'), $tick('Stopped'), hippoOpKept('moves')]);
+        $o->accident('sdc', 'zero');
+        $o->job('look');
+        $o->before['write'] = function (HippoOpBench $o): void { $o->before = []; throw new RuntimeException('killed'); };
+        $o->job('write', 'disk1', 'MODEL_SERIAL-disk1', (string) $o->shown('disk1')['look']['seen']);
+        $tick('Starting');
+        same('hippo op waits: an operation was broken off: what that one asks for is said, and no more', [false, false, 'look'], $tick('Starting', 400));
+    } finally {
+        $o->close();
     }
 }
 
@@ -1249,8 +1414,8 @@ function testHippoOpTruth(): void
         same('hippo op truth: the way back is in the log before it begins; the block looks at the backup itself and stops: nothing was written, and he says so', ['undoing', 'block', 'ok', $whole], [$then, $said['no'] ?? null, $ops()['phase'], $o->sum()]);
         $o->before = [];
         file_put_contents((string) $file, $text);
-        $block = hippoOpBack($e = hippoOpRecord()['MODEL_SERIAL-tank'], hippoOps()[0]['back']);
-        foreach (['another size' => hippoOpBack(['size' => $e['size'] + 512] + $e, hippoOps()[0]['back']), 'another beginning' => str_replace(hippoOps()[0]['back']['start']['md5'], str_repeat('0', 32), $block), 'another end' => str_replace(hippoOps()[0]['back']['end']['md5'], str_repeat('0', 32), $block)] as $what => $b) {
+        $block = hippoOpBack($e = hippoOpRecord()['MODEL_SERIAL-tank'], hippoOps()[0]['back'], $GLOBALS['hippoPaths']);
+        foreach (['another size' => hippoOpBack(['size' => $e['size'] + 512] + $e, hippoOps()[0]['back'], $GLOBALS['hippoPaths']), 'another beginning' => str_replace(hippoOps()[0]['back']['start']['md5'], str_repeat('0', 32), $block), 'another end' => str_replace(hippoOps()[0]['back']['end']['md5'], str_repeat('0', 32), $block)] as $what => $b) {
             same("hippo op truth: the block on the way back stops by itself: $what", [true, $whole], [str_ends_with(rtrim($shell($b)), 'STOP'), $o->sum()]);
         }
 
@@ -1849,47 +2014,6 @@ function testHippoOpNight(): void
 /** The code itself: what the operating table can do to a disk is the sheet's four blocks and the way back from them, and nothing else in the office starts either */
 function testHippoOpCode(): void
 {
-    // while Unraid sends the driver a command its file is without that line for a moment (seen on a server, 30 ms): that is no array that runs
-    $driver = new class {
-        /** @var list<string> */
-        public static array $says = [];
-        public static int $asked = 0;
-        /** @var resource|null */
-        public $context;
-        private string $left = '';
-        public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool
-        {
-            $this->left = self::$says[min(self::$asked++, count(self::$says) - 1)];
-            return true;
-        }
-        public function stream_read(int $n): string
-        {
-            [$out, $this->left] = [$this->left, ''];
-            return $out;
-        }
-        public function stream_eof(): bool
-        {
-            return $this->left === '';
-        }
-        /** @return array<string, int> */
-        public function stream_stat(): array
-        {
-            return [];
-        }
-    };
-    stream_wrapper_register('hippomd', $driver::class);
-    $GLOBALS['hippoOpPause'] = 1000;
-    try {
-        $stopped = function (string ...$says) use ($driver): array {
-            [$driver::$says, $driver::$asked] = [$says, 0];
-            return [hippoOpStopped(['fsState' => 'Stopped', 'mdState' => 'STOPPED'], ['mdstat' => 'hippomd://x', 'block' => dirname(__DIR__) . '/tests']), $driver::$asked];
-        };
-        same('hippo op stopped: at once · the line comes a moment later · it says the array runs · it never comes: no', [[true, 1], [true, 3], [false, 2], [false, 5]],
-            [$stopped("mdState=STOPPED\n"), $stopped('', "x=1\n", "mdState=STOPPED\n"), $stopped('', "mdState=STARTED\n"), $stopped('')]);
-    } finally {
-        unset($GLOBALS['hippoOpPause']);
-        stream_wrapper_unregister('hippomd');
-    }
     $op = php_strip_whitespace(OFFICE_DIR . '/agent/desks/hippocrash-op.php');
     $calls = function (string $code): array {
         preg_match_all('/(?<![\w$>])(run|runAll|exec|shell_exec|system|passthru|popen|proc_open|hostLaunch|hostRun|pcntl_exec)\((\[[^,\]]{0,60}(?:, [^,\]]{0,60}){0,1}|[^;]{0,20})/', $code, $m, PREG_SET_ORDER);
@@ -1903,7 +2027,7 @@ function testHippoOpCode(): void
     same('hippo op code: a disk is written to in the way back alone: both ends, by its serial', [2, 2], [substr_count($op, 'of='), substr_count($body('hippoOpBack', $op), 'of=$DISK bs=64K')]);
     same('hippo op code: … no file system is made, no mark wiped, no partition tool writes', 0, preg_match('/mkfs|wipefs|sfdisk|sgdisk|parted|cryptsetup|blkdiscard|hdparm|zpool\', \'(?!status)|mdcmd|emcmd/', $op));
     preg_match_all('/(?<!function )hippoOpBlock\(([^)]*\]?)/', $op, $m);
-    same('hippo op code: the blocks he runs: the sheet\'s four, in their order, and the way back', ['$blocks[\'table\']', '$blocks[\'save\']', '$blocks[\'write\']', '$blocks[\'look\']', 'hippoOpBack($e, $op[\'back\']'], $m[1]);
+    same('hippo op code: the blocks he runs: the sheet\'s four, in their order, and the way back', ['$blocks[\'table\']', '$blocks[\'save\']', 'hippoOpGuarded($blocks[\'write\'], $paths', '$blocks[\'look\']', 'hippoOpBack($e, $op[\'back\'], $paths'], $m[1]);
     same('hippo op code: … and those four are hippoSheet()\'s, untouched', 1, substr_count($op, '$blocks = array_column(hippoSheet($e), 1, 0);'));
     $w = $body('hippoOpWrite', $op);
     $order = array_map(fn (string $x): int => (int) strpos($w, $x), ["\$blocks['save']", 'hippoOpSaves($saved', 'hippoOpNote($op)', '[$e2, $d2, $var, $k] = hippoOpNow(', 'hippoOpNo($e2', 'hippoOpQuiet($k', 'hippoOpEnds($k)', "hippoOpStopped(readCfg(", "\$blocks['write']"]);
