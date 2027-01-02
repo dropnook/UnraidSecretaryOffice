@@ -35,7 +35,11 @@ const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 
                        'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's', 'exam_first' => 's', 'exam_more' => 's', 'exam_ask' => 's', 'hope' => 'ww', 'stay_op' => 'n', 'safe_op' => 's', 'back_op' => 's', 'lag' => 's', 'lag_later' => 's', 'lag_stuck' => 's',
                        // … and what «Investigate» found (hippoWhyBoard())
                        'why_first' => 's', 'why_marks' => 'n', 'why_type' => 'ss', 'why_type_luks' => 'ss', 'why_type_back' => 's', 'why_log' => 'n', 'why_log_copy' => 'ss', 'why_hold' => 'n', 'why_copy' => 's', 'why_direct' => 's', 'why_ask' => 's', 'why_restart' => 's', 'why_table' => 'n', 'why_free' => 'ss', 'why_members' => 'n', 'why_cable' => 'ss', 'why_cables' => 's',
-                       'why_others' => 's', 'why_empty' => 's'];
+                       'why_others' => 's', 'why_empty' => 's', 'copy_first' => 's'];
+/** The boards' sentences that say: leave the array running, or copy first — what can be read there now may be out of reach once it is stopped … */
+const HIPPO_HOLDS   = ['@stay', '@copy', '@table_changed', '@table_less', '@mark_changed', '@mark_held', '@why_hold', '@why_copy', 'bare', 'last', 'array', 'exposed'];
+/** … and those whose way goes through stopping it, or switching the server off. So the first ones come before these, on every page (hippoTurn()) */
+const HIPPO_STOPS   = ['@back_op', '@why_type', '@why_type_luks', '@why_restart', '@why_cable', 'check', 'retyped', 'locked', 'split', 'shrunk', 'shrunk_zfs', 'overrun', 'hands', 'hands_all', 'hands_unknown'];
 /** What a device that failed in this way asks for: a suspicion, not a hand */
 const HIPPO_LOOK    = ['returned', 'errors', 'checksums', 'log', 'aside'];
 
@@ -162,15 +166,52 @@ function hippoPatients(array $f): array
             $out[] = hippoPatient($f, $name, 'pool', $d, $places);
         }
     }
-    // those that stand out first: a dead disk Unraid shows green, then where a wrong hand costs data (no calm board), and of those the ones where nothing runs any more; the rest as Unraid lists them (usort is stable)
+    // those that stand out first: a dead disk Unraid shows green, then those whose boards say so themselves (hippoTurn()); the rest as Unraid lists them (usort is stable)
+    $held = array_filter($out, fn (array $p): bool => array_filter($p['cases'], fn (array $c): bool => hippoBoardSays($c, HIPPO_HOLDS)) !== []);
     $at = fn (array $p): int => match (true) {
-        $p['verdict'] !== 'bad' => 4 + (int) array_search($p['verdict'], ['look', 'wait', $p['verdict']], true),
+        $p['verdict'] !== 'bad' => 6 + (int) array_search($p['verdict'], ['look', 'wait', $p['verdict']], true),
         in_array('exposed', array_column($p['cases'], 'sit'), true) => 0,
-        ($bad = array_filter($p['cases'], fn (array $c): bool => $c['level'] === 'bad' && empty($c['board']['calm']))) !== [] => array_filter($bad, 'hippoStands') ? 1 : 2,
-        default => 3,
+        default => hippoTurn(array_filter($p['cases'], fn (array $c): bool => $c['level'] === 'bad'), $held !== []),
     };
     usort($out, fn (array $a, array $b): int => $at($a) <=> $at($b));
-    return $out;
+    return array_map(fn (array $p): array => hippoCopyFirst($p, array_values(array_diff(array_column($held, 'name'), [$p['name']]))), $out);
+}
+
+/** Does the board of this case, as it stands in the end, have one of these sentences */
+function hippoBoardSays(array $c, array $keys): bool
+{
+    return array_intersect($keys, array_column($c['board']['parts'] ?? [], 0)) !== [];
+}
+
+/**
+ * Whose turn it is among those that need the user now, by what their boards say: where a wrong hand costs data (no calm board) the one nothing runs on any more comes first — but never one whose way is to stop the array while another one
+ * says to leave it running or to copy first ($held: there is such a one)
+ */
+function hippoTurn(array $cases, bool $held): int
+{
+    $holds = array_filter($cases, fn (array $c): bool => hippoBoardSays($c, HIPPO_HOLDS));
+    $grave = array_filter($cases, fn (array $c): bool => empty($c['board']['calm']));
+    return match (true) {
+        $holds !== [] => array_filter(array_intersect_key($grave, $holds), 'hippoStands') ? 1 : 2,
+        $held && array_filter($cases, fn (array $c): bool => hippoBoardSays($c, HIPPO_STOPS)) !== [] => 3,
+        $grave !== [] => array_filter($grave, 'hippoStands') ? 1 : 4,
+        default => 5,
+    };
+}
+
+/** Before a patient's board sends the user to stop the array: whose files have to be copied first ($first: those patients) */
+function hippoCopyFirst(array $p, array $first): array
+{
+    foreach ($p['cases'] as $i => $c) {
+        $parts = array_values(array_filter($c['board']['parts'] ?? [], fn (array $x): bool => $x[0] !== '@copy_first'));             // (a case that was kept has it from then)
+        $at = array_keys(array_intersect(array_column($parts, 0), HIPPO_STOPS))[0] ?? null;
+        if ($at !== null) {
+            array_splice($parts, $at, 0, $first === [] ? [] : [['@copy_first', HIPPO_PARTS['copy_first']]]);
+            $p['cases'][$i]['board']['parts'] = $parts;
+            $p['cases'][$i]['p'] = ($first === [] ? [] : ['first' => $first]) + array_diff_key($c['p'], ['first' => 1]);
+        }
+    }
+    return $p;
 }
 
 /** Is it for this case that nothing runs on that disk any more. Of what his disk file says he knows better: as long as the server works with the disk, or it is open, all its files are there */
@@ -227,7 +268,9 @@ function hippoPatient(array $f, string $name, string $kind, array $d, array $pla
     }
     $at = array_flip(HIPPO_LEVELS);
     $p['cases'] = hippoWhyCases($f, $name, hippoExamFirst($f, hippoOneAdvice($p['cases']), $places), array_values(array_map('strval', array_column($f['look']['unmount'] ?? [], 'n'))));
-    usort($p['cases'], fn (array $a, array $b): int => [$at[$a['level']], !hippoStands($a)] <=> [$at[$b['level']], !hippoStands($b)]);
+    $held = array_filter($p['cases'], fn (array $c): bool => hippoBoardSays($c, HIPPO_HOLDS)) !== [];
+    $turn = fn (array $c): array => [$at[$c['level']], hippoTurn([['board' => ['calm' => false] + (array) $c['board']] + $c], $held)];          // (calm or not: within one patient the level says it)
+    usort($p['cases'], fn (array $a, array $b): int => $turn($a) <=> $turn($b));
     // nothing can be told: before «nothing stood out», after everything that is known
     $quiet = match (true) {
         $build !== null => 'wait',

@@ -803,6 +803,7 @@
   "board.head_only": "Scarica subito l'header dalla scheda dei dischi.",
   "board.diag_too": "Salva la diagnostica di Unraid (sotto ⟦Tools⟧): dopo un riavvio non mostra più la situazione di adesso.",
   "board.copy": "Copia tutto ciò che è importante su {pool} in un altro disco, meglio se fuori da questo server.",
+  "board.copy_first": "Prima copia tutto ciò che è importante da {first}: con l'array fermo forse lì non si potrà più leggere.",
   "board.back": "Solo dopo riscrivi, seguendo esattamente il foglio.",
   "board.back_op": "Ferma l'array e vai subito al tavolo operatorio: lì riscrivo la tabella.",
   "board.lag": "Riavvia una volta il server.",

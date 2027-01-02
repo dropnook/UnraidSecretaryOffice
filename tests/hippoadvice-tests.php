@@ -29,7 +29,7 @@ const HIPPO_NEVER = [['restart', 'no-restart'], ['start', 'no-start'], ['start',
                      ['none-needed', 'this-first'], ['none-needed', 'forum'], ['none-needed', 'sheet'], ['none-needed', 'no-start'], ['none-needed', 'you-decide'], ['none-needed', 'look-again'], ['none-needed', 'examine-first']];
 /** His sentences that advise nothing about a table, or hold on any day. Ends in a dot: all below it */
 const HIPPO_QUIET = [
-    'board.hope', 'op.take', 'board.leave', 'board.stake', 'board.step', 'board.diag', 'board.forum', 'board.more', 'board.above', 'board.to_sheet', 'board.format', 'board.safe_op', 'board.sheet', 'board.head', 'board.head_only', 'board.head_calm', 'board.diag_too', 'board.copy', 'board.reads', 'board.wear', 'board.crc', 'board.table_changed', 'board.table_less',
+    'board.hope', 'op.take', 'board.leave', 'board.stake', 'board.step', 'board.diag', 'board.forum', 'board.more', 'board.above', 'board.to_sheet', 'board.format', 'board.safe_op', 'board.sheet', 'board.head', 'board.head_only', 'board.head_calm', 'board.diag_too', 'board.copy', 'board.copy_first', 'board.reads', 'board.wear', 'board.crc', 'board.table_changed', 'board.table_less',
     'op.title', 'op.what', 'op.helps', 'op.helps_gone', 'op.helps_other', 'op.helps_files', 'op.not', 'op.not_format', 'op.not_files', 'op.not_pool', 'op.none_seen', 'op.none_at', 'op.none_yet', 'op.state.', 'op.no.', 'op.no_undo.', 'op.line.', 'op.look', 'op.again', 'op.look_text', 'op.at', 'op.fine', 'op.auto', 'op.rest', 'op.found', 'op.away', 'op.luks',
     'op.today', 'op.today_none', 'op.now_other', 'op.now_torn', 'op.good', 'op.good_is', 'op.exact', 'op.writes', 'op.bytes_start', 'op.bytes_both', 'op.saves', 'op.saves_text', 'op.failed', 'op.failed_undo', 'op.past', 'op.back', 'op.next_title', 'op.tail', 'op.astray', 'op.bad', 'op.undone', 'op.files', 'op.left', 'op.undo', 'op.no_log',
     'op.step.', 'op.wait', 'bubble.table_wait', 'bubble.table_silent', 'bubble.table_looks', 'still_looks', 'board.main', 'file.todo.again', 'bubble.aged', 'bubble.back', 'bubble.look', 'bubble.wait', 'bubble.unseen', 'bubble.new', 'bubble.crc', 'bubble.table_stopped',
@@ -557,24 +557,78 @@ function testHippoPicture(): void
     same('hippo picture: the same picture, with the same mark the Team Lead has', str_replace('</svg>', ($m[0] ?? '?') . '</svg>', $bare($a)), $bare($b));
 }
 
-/** Two disks are ill: first the one nothing runs on any more, then the one whose files the server still has */
+/**
+ * Two disks are ill. First the one nothing runs on any more — unless its way is to stop the array while the other one's board says to leave it running or to copy first: whoever follows the first board then loses the files of the second.
+ * Whatever Unraid lists first, on the board, at the reception and in the sentence before the stop
+ */
 function testHippoUrgent(): void
 {
-    $o = new HippoOpBench('hippo-urgent', 'gpt');
-    $boot = $GLOBALS['hippoBoot'] ?? null;
-    try {
-        $o->up();
-        $o->accident('sdh', 'zero');
-        $GLOBALS['hippoBoot'] = 'boot-2';
-        $o->ini['tank'] = ['fsStatus' => 'Unmountable: Unsupported or no file system'] + $o->ini['tank'];
-        $o->up();
-        $o->accident('sdc', 'zero', false);
-        $o->b->exam();
-        $x = hippoAdviceRuns($o)['patients'];
-        same('hippo urgent: the pool that isn\'t mounted stands before the disk that still runs', ['tank', 'disk1'], array_column(array_filter($x, fn (array $p): bool => $p['verdict'] === 'bad'), 'name'));
-    } finally {
-        $o->close();
-        $GLOBALS['hippoBoot'] = $boot;
+    $gone = fn (string $dev) => fn (HippoOpBench $o) => $o->accident($dev, 'zero', false);
+    $hole = fn (string $dev, int $at) => fn (HippoOpBench $o) => $o->b->write($dev, $at, str_repeat("\0", 2 * HIPPO_MIB));
+    $mark = function (HippoOpBench $o): void { $o->b->write('sdc', 32768, "\0\0\0\0"); $o->b->marks['sdc1'] = $o->b->marks['md1p1'] = []; };
+    // what happens to tank, which isn't mounted any more · to disk1, which still is: [who comes first, whose board sends to copy the other one first]
+    $pairs = [
+        'he can operate tank, disk1 has lost its mark' => [[$gone('sdh')], [$mark], ['disk1', 'tank'], ['tank' => ['disk1']]],
+        'he can operate tank, disk1 has lost its table and he can\'t help' => [[$gone('sdh')], [$hole('sdc', 32768), $gone('sdc')], ['disk1', 'tank'], ['tank' => ['disk1']]],
+        'he can operate both, and disk1 is to be copied before' => [[$gone('sdh')], [$gone('sdc')], ['disk1', 'tank'], ['tank' => ['disk1']]],
+        'he can\'t help tank, so nobody is sent to stop anything for it' => [[$hole('sdh', HIPPO_MIB), $gone('sdh')], [$gone('sdc')], ['tank', 'disk1'], []],
+        'tank alone' => [[$gone('sdh')], [], ['tank'], []],
+    ];
+    $states = $want = [];
+    foreach ($pairs as $what => [$tank, $disk1, $order, $first]) {
+        foreach (['disk1', 'tank'] as $top) {
+            $o = new HippoOpBench('hippo-urgent', 'gpt');
+            $boot = $GLOBALS['hippoBoot'] ?? null;
+            try {
+                $o->ini = [$top => $o->ini[$top]] + $o->ini;
+                $o->up();
+                array_map(fn (callable $do) => $do($o), $tank);
+                $o->kernel('sdh');
+                $GLOBALS['hippoBoot'] = 'boot-2';
+                $o->ini['tank'] = ['fsStatus' => 'Unmountable: Unsupported or no file system'] + $o->ini['tank'];
+                $o->up();
+                array_map(fn (callable $do) => $do($o), $disk1);
+                $o->b->exam();
+                $states["$what, Unraid lists $top first"] = $s = hippoAdviceRuns($o);
+                $bad = array_filter($s['patients'], fn (array $p): bool => $p['verdict'] === 'bad');
+                $says = array_filter(array_map(fn (array $p): array => array_merge(...array_map(fn (array $c): array => in_array('@copy_first', array_column($c['board']['parts'] ?? [], 0), true) ? $c['p']['first'] : [], $p['cases'])), array_column($bad, null, 'name')));
+                same("hippo urgent: $what, Unraid lists $top first", [$order, $first], [array_column($bad, 'name'), $says]);
+                foreach ($says === [] ? [] : [$bad[array_search('tank', array_column($s['patients'], 'name'), true)]] as $p) {
+                    $keys = array_column($p['cases'][0]['board']['parts'], 0);
+                    check("hippo urgent: $what, Unraid lists $top first: … before the stop, not after it", array_search('@copy_first', $keys, true) < array_search('@back_op', $keys, true), implode(' ', $keys));
+                }
+            } finally {
+                $o->close();
+                $GLOBALS['hippoBoot'] = $boot;
+            }
+        }
+    }
+    // a board kept from an earlier look has the sentence of that day: it goes with its reason
+    $kept = ['name' => 'tank', 'cases' => [['sit' => 'locked', 'p' => ['name' => 'tank', 'first' => ['disk1']], 'board' => ['parts' => [['diag', 's'], ['@copy_first', 's'], ['locked', 'nsn']]]]]];
+    same('hippo urgent: nobody is to be copied first any more: the sentence goes', [['name' => 'tank'], ['diag', 'locked']], [($c = hippoCopyFirst($kept, [])['cases'][0])['p'], array_column($c['board']['parts'], 0)]);
+    // every sentence that speaks of copying, or of stopping the array or the server, is in one of the two lists — but those that only ask for a backup: what they are about can be read again after a stop
+    $office = json_decode((string) file_get_contents(OFFICE_WEB . '/lang/de.json'), true);
+    $his = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/lang/de.json'), true);
+    $texts = [];
+    foreach (DISKSTATE_PARTS as $k => $x) {
+        $texts[$k] = $office["disk.stop.$k"] ?? '';
+    }
+    foreach (HIPPO_PARTS as $k => $x) {
+        $texts["@$k"] = $his["board.$k"] ?? '';
+    }
+    $told = array_keys(array_filter($texts, fn ($t): bool => is_string($t) && preg_match('/Array (?:nicht )?stoppen|Server (?:jetzt nicht |noch nicht )?ausschalten|kopieren/', $t) === 1));
+    same('hippo urgent: a sentence about copying or stopping that stands in neither list', [], array_values(array_diff($told, HIPPO_HOLDS, HIPPO_STOPS, ['idle', 'errors', 'checksums', '@wear', '@reads', '@later', '@later_parity', '@selftest', '@why_log_copy', '@copy_first'])));
+
+    if (testsNode() === '') {
+        check('hippo urgent: node is missing here - skipped', true);
+        return;
+    }
+    $tmp = hardeningTmp('hippo-urgent-page');
+    @mkdir($tmp, 0700, true);
+    $page = hippoAdvicePage($tmp, $states, 'de');
+    exec('rm -rf ' . escapeshellarg($tmp));
+    foreach (array_slice(array_keys($states), 0, 4) as $what) {
+        same("hippo urgent: $what: the reception names disk1, and tank's board says what to copy first", [true, true], [str_contains(implode(' ', $page[$what]['reception'] ?? []), 'disk1'), str_contains($page[$what]['consult']['board.copy_first'] ?? '', 'von disk1 kopieren')]);
     }
 }
 

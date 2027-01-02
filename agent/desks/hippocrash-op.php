@@ -119,7 +119,7 @@ function hippoOpRuns(): bool
  * Is the array stopped for sure: Unraid says so in exactly that word, and the kernel has none of its devices. Starting, stopping, formatting, a file that can't be read: no.
  * Never ask the driver itself, neither by /proc/mdstat nor by mdcmd: with the array stopped Unraid loads it anew whenever something about a disk changes, so after every operation here, and whoever reads /proc/mdstat in that moment
  * crashes the kernel (BUG in md_seq_show, Unraid 7.4): from then on no array starts before the server was restarted. One single read is enough (testHippoNoDriver).
- * A server with pools alone, no place for an array at all: there Unraid's own page has «STARTED» for a stopped one too, so nothing but fsState and the devices says it (hippoOpNoArray()).
+ * A server with pools alone, no place for an array at all: Unraid 7.4.1 writes «STOPPED» there as well (read on a real one, 2027-01-02). Its own page takes a stopped one with «STARTED» too, so there fsState and the devices alone decide (hippoOpNoArray()).
  * What makes up for it: Unraid writes «Starting» into var.ini before it does anything else for a start, and then waits for event/starting, which waits for a job of his (hippoOpGuard())
  */
 function hippoOpStopped(array $var, array $paths): bool

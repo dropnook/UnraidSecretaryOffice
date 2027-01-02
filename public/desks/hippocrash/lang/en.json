@@ -803,6 +803,7 @@
   "board.head_only": "Download the header from the disk record at once.",
   "board.diag_too": "Save Unraid's diagnostics (under ⟦Tools⟧): after a restart they no longer show how things are now.",
   "board.copy": "Copy everything important on {pool} to another disk, best outside this server.",
+  "board.copy_first": "First copy everything important from {first}: once the array is stopped, it may not be readable there any more.",
   "board.back": "Only then write back, exactly by the sheet.",
   "board.back_op": "Stop the array and go straight to the operating table: there I write the table back.",
   "board.lag": "Restart the server once.",

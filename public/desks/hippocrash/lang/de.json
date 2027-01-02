@@ -803,6 +803,7 @@
   "board.head_only": "Sofort den Schlüsselbereich aus der Disk-Akte herunterladen.",
   "board.diag_too": "Unraids Diagnose sichern (unter ⟦Tools⟧): Nach einem Neustart zeigt sie nicht mehr, was jetzt ist.",
   "board.copy": "Alles Wichtige von {pool} auf eine andere Disk kopieren, am besten ausserhalb dieses Servers.",
+  "board.copy_first": "Zuerst alles Wichtige von {first} kopieren: Ist das Array gestoppt, lässt es sich dort vielleicht nicht mehr lesen.",
   "board.back": "Erst danach zurückschreiben, genau nach dem Blatt.",
   "board.back_op": "Das Array stoppen und gleich auf den Operationstisch: Dort schreibe ich die Tabelle zurück.",
   "board.lag": "Den Server einmal neu starten.",
